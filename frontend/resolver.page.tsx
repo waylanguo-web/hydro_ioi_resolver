@@ -1,6 +1,6 @@
 import { addPage, NamedPage, React, ReactDOM } from '@hydrooj/ui-default';
 import type { Notice, ResolverInput, Step } from '../interface';
-import { advancePlayback, isFullScore, openPlayback } from '../resolver';
+import { advancePlayback, isFullScore, openPlayback, playbackStops } from '../resolver';
 import { animateStage } from './motion';
 
 const notices: Record<Notice, string> = {
@@ -12,6 +12,7 @@ const notices: Record<Notice, string> = {
 
 const format = new Intl.NumberFormat('zh-CN', { maximumSignificantDigits: 15, useGrouping: false });
 const score = (n: number) => format.format(n);
+type Judgement = Extract<Step, { kind: 'judge' }>;
 
 function resultColor(value: number | null, weight: number, pending: number, attempts: number, firstBlood: boolean) {
   if (pending > 0) return 'pending';
@@ -36,6 +37,9 @@ function describe(step: Step, data: ResolverInput) {
 function Resolver({ data }: { data: ResolverInput }) {
   const [state, setState] = React.useState(() => openPlayback(data));
   const [playing, setPlaying] = React.useState(false);
+  const [destination, setDestination] = React.useState<number | null>(null);
+  const [judging, setJudging] = React.useState<{ step: Judgement; duration: number } | null>(null);
+  const [revealedCursor, setRevealedCursor] = React.useState<number | null>(null);
   const [speed, setSpeed] = React.useState(1);
   const [busy, setBusy] = React.useState(false);
   const [motionRow, setMotionRow] = React.useState<number | null>(null);
@@ -50,34 +54,84 @@ function Resolver({ data }: { data: ResolverInput }) {
   const { cursor, ranking } = state;
   const end = data.steps.length - 1;
   const step = data.steps[cursor];
+  const stops = React.useMemo(() => playbackStops(data.steps), [data]);
+  const running = destination !== null || judging !== null;
   const active = 'team' in step ? step.team : null;
   const problem = 'problem' in step ? step.problem : null;
   const showPenalty = data.initial.some((row) => row.penalty !== undefined);
   const columnCount = data.problems.length;
 
-  const advance = React.useCallback((direction: 1 | -1) => {
-    if (inMotion.current || cursor + direction < 0 || cursor + direction > end) return;
+  const seek = React.useCallback((to: number) => {
     inMotion.current = true;
     setBusy(true);
-    setState((current) => advancePlayback(data, current, direction));
-  }, [cursor, data, end]);
+    setState((current) => {
+      const direction = to > current.cursor ? 1 : -1;
+      while (current.cursor !== to) current = advancePlayback(data, current, direction);
+      return current;
+    });
+  }, [data]);
+
+  const beginBatch = React.useCallback(() => {
+    const next = stops.find((value) => value > cursor);
+    if (next !== undefined) setDestination(next);
+  }, [cursor, stops]);
 
   const change = React.useCallback((direction: 1 | -1) => {
+    if (running || inMotion.current) return;
     setPlaying(false);
-    advance(direction);
-  }, [advance]);
+    if (direction === 1) beginBatch();
+    else {
+      const prior = stops[stops.findIndex((value) => value >= cursor) - 1];
+      if (prior !== undefined) {
+        setRevealedCursor(null);
+        seek(prior);
+      }
+    }
+  }, [beginBatch, cursor, running, seek, stops]);
 
   const reset = React.useCallback(() => {
     setPlaying(false);
+    setDestination(null);
+    setJudging(null);
+    setRevealedCursor(null);
     setState(openPlayback(data));
   }, [data]);
 
   React.useEffect(() => {
-    if (!playing || busy || cursor >= end) return;
-    const delay = (step.kind === 'move' ? 410 : step.kind === 'judge' ? 650 : 480) / speed;
-    const timer = window.setTimeout(() => advance(1), delay);
+    if (!playing || running || busy || cursor >= end) return;
+    const timer = window.setTimeout(beginBatch, 380 / speed);
     return () => window.clearTimeout(timer);
-  }, [advance, busy, cursor, end, playing, speed, step.kind]);
+  }, [beginBatch, busy, cursor, end, playing, running, speed]);
+
+  React.useEffect(() => {
+    if (busy || judging || destination === null) return;
+    const next = data.steps[cursor + 1];
+    const delay = step.kind === 'judge' ? (step.changesResult ? 320 : 235)
+      : step.kind === 'team' || step.kind === 'problem' ? 220 : 85;
+    const timer = window.setTimeout(() => {
+      if (cursor >= destination) setDestination(null);
+      else if (next.kind === 'judge') setJudging({ step: next, duration: 680 / speed });
+      else seek(cursor + 1);
+    }, delay / speed);
+    return () => window.clearTimeout(timer);
+  }, [busy, cursor, data, destination, judging, seek, speed, step]);
+
+  React.useEffect(() => {
+    if (!judging) return;
+    const timer = window.setTimeout(() => {
+      setJudging(null);
+      setRevealedCursor(cursor + 1);
+      seek(cursor + 1);
+    }, judging.duration);
+    return () => window.clearTimeout(timer);
+  }, [cursor, judging, seek]);
+
+  function togglePlay() {
+    if (playing || running) {
+      setPlaying(false);
+      setDestination(null);
+    } else setPlaying(true);
+  }
 
   React.useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -106,7 +160,7 @@ function Resolver({ data }: { data: ResolverInput }) {
     const old = previous.current;
     const lastStep = data.steps[old.cursor];
     const traversed = cursor > old.cursor ? step : lastStep;
-    const movingTeam = traversed.kind === 'move' ? traversed.team : null;
+    const movingTeam = traversed.kind === 'move' && traversed.team === active ? traversed.team : null;
     const edge = step.kind === 'bottom' ? 'bottom' : step.kind === 'frozen' || step.kind === 'finish' ? 'top' : null;
     previous.current = state;
     return animateStage(panel, rows.current, old.ranking.order, ranking.order, {
@@ -132,6 +186,8 @@ function Resolver({ data }: { data: ResolverInput }) {
     <div ref={root} className="resolver-shell" style={{
       '--problem-count': columnCount, '--team-count': data.teams.length,
       '--penalty-column': showPenalty ? 'var(--penalty-width)' : '0px',
+      '--judge-duration': judging ? `${judging.duration}ms` : undefined,
+      '--score-reveal-duration': `${240 / speed}ms`,
     } as React.CSSProperties}>
       <header className="resolver-top">
         <div>
@@ -140,7 +196,7 @@ function Resolver({ data }: { data: ResolverInput }) {
         </div>
         <div className="resolver-speech" aria-live="polite">
           {active !== null && step.kind !== 'team' && <span className="resolver-subject">{data.teams[active].name}{problem !== null ? ` / ${data.problems[problem].label}` : ''}</span>}
-          <strong>{describe(step, data)}</strong>
+          <strong>{judging ? `正在评测 ${data.problems[judging.step.problem].label} 题` : describe(step, data)}</strong>
           {motionRow !== null && <span className="resolver-motion-position" aria-hidden="true">当前第 {motionRow} 行</span>}
         </div>
       </header>
@@ -181,6 +237,9 @@ function Resolver({ data }: { data: ResolverInput }) {
                         const attempts = row.attempts[index];
                         const focus = selected && problem === index;
                         const kind = resultColor(value, weight, pending, attempts, data.firstBlood[index] === team);
+                        const evaluating = judging?.step.team === team && judging.step.problem === index;
+                        const justJudged = revealedCursor === cursor && step.kind === 'judge' && step.team === team && step.problem === index;
+                        const reveal = justJudged && (step.before.score ?? 0) !== (step.after.score ?? 0);
                         const points = value ?? 0;
                         const ratio = Math.min(1, points / (weight || 100));
                         const shown = attempts > 0 ? score(points) : '—';
@@ -191,16 +250,23 @@ function Resolver({ data }: { data: ResolverInput }) {
                         const partialColor = `rgb(${Math.round(176 - 176 * ratio)} ${Math.round(235 - 137 * ratio)} ${Math.round(178 - 151 * ratio)})`;
                         return (
                           <span key={label} data-problem={index} className={`resolver-cell is-${kind}${pending ? ' has-pending' : ''}${focus ? ' is-target' : ''}${focus && step.kind === 'problem' ? ' is-selecting' : ''}`}
-                            style={kind === 'partial' ? { backgroundColor: partialColor, color: ratio > 0.73 ? '#fff' : '#061807' } : undefined}
+                            style={kind === 'partial' ? { backgroundColor: partialColor } : undefined}
                             title={description} aria-label={description}>
-                            {kind === 'untouched' ? <span className="resolver-problem-label">{label}</span> : <span className="resolver-points">{shown}</span>}
+                            {(evaluating || justJudged) && <span key={`judge-${evaluating ? cursor + 1 : cursor}`} className={`resolver-judge-fill ${evaluating ? 'is-sweeping' : 'is-fading'}`} aria-hidden="true" />}
+                            {kind === 'untouched' ? <span className="resolver-problem-label">{label}</span> : (
+                              <span className="resolver-points">
+                                <span key={shown} className={reveal && !evaluating ? 'resolver-score-reveal' : undefined}>{shown}</span>
+                              </span>
+                            )}
                             {pending > 0 && <sup className="resolver-pending-count">(+{pending})</sup>}
                           </span>
                         );
                       })}
                     </div>
                   </div>
-                  <span className="resolver-total" role="cell">{score(row.total)}</span>
+                  <span className="resolver-total" role="cell">
+                    <span key={row.total} className={revealedCursor === cursor && step.kind === 'judge' && step.team === team && step.before.total !== step.after.total ? 'resolver-score-reveal' : undefined}>{score(row.total)}</span>
+                  </span>
                   {showPenalty && <span className="resolver-penalty" role="cell" aria-label={`${row.penalty ?? 0} 分钟罚时`}>{row.penalty ?? 0}<small>分钟</small></span>}
                 </div>
               );
@@ -213,9 +279,9 @@ function Resolver({ data }: { data: ResolverInput }) {
       <footer className="resolver-controls" aria-label="滚榜控制">
         {end > 0 && <>
           <button type="button" onClick={reset} title="键盘 0" disabled={!cursor}>重开</button>
-          <button type="button" onClick={() => change(-1)} title="键盘 ←" disabled={!cursor || busy}>← 上一步</button>
-          <button type="button" className="resolver-primary" onClick={() => change(1)} title="键盘 →、N、空格" disabled={cursor === end || busy}>下一步 →</button>
-          <button type="button" onClick={() => setPlaying((value) => !value)} disabled={cursor === end}>{playing ? '暂停' : '连播'}</button>
+          <button type="button" onClick={() => change(-1)} title="键盘 ←" disabled={!cursor || busy || running}>← 上一步</button>
+          <button type="button" className="resolver-primary" onClick={() => change(1)} title="键盘 →、N、空格" disabled={cursor === end || busy || running}>下一步 →</button>
+          <button type="button" onClick={togglePlay} disabled={cursor === end}>{playing || running ? '暂停' : '连播'}</button>
           <label>速度 <select value={speed} onChange={(event) => { speedRef.current = Number(event.target.value); setSpeed(speedRef.current); }}>
             <option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option>
           </select></label>

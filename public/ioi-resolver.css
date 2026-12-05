@@ -96,6 +96,8 @@
 .resolver-identity small { overflow: hidden; color: #c9c9c9; font-size: clamp(10px, 1vw, 17px); text-overflow: ellipsis; }
 .resolver-problems { display: flex; min-width: 0; gap: 4px; }
 .resolver-cell {
+  position: relative;
+  isolation: isolate;
   display: grid;
   grid-template-columns: minmax(0, 1fr) max-content minmax(0, 1fr);
   flex: 1 1 0;
@@ -105,12 +107,20 @@
   place-items: center;
   container-type: inline-size;
   border-radius: 4px;
+  overflow: hidden;
   background: var(--empty);
   color: #fff;
   white-space: nowrap;
   line-height: 1;
 }
 .resolver-problem-label, .resolver-points { grid-area: 1 / 2; }
+.resolver-problem-label, .resolver-points, .resolver-cell .resolver-pending-count {
+  z-index: 1;
+  color: #fff;
+  paint-order: stroke fill;
+  -webkit-text-stroke: .7px #111;
+  text-shadow: 0 1px 2px #141414;
+}
 .resolver-problem-label { font-size: clamp(9px, .85vw, 16px); font-weight: 650; }
 .resolver-points { font-size: clamp(10px, min(1.24vw, 30cqi), 23px); font-weight: 680; }
 .resolver-cell .resolver-pending-count {
@@ -124,21 +134,46 @@
   font-weight: 650;
   line-height: 1;
 }
-.resolver-cell.is-untouched { color: #b5b5b5; }
-.resolver-cell.is-pending { background: linear-gradient(170deg, var(--pending), #263f90); text-shadow: 0 1px 2px #182957; }
+.resolver-cell.is-pending { background: linear-gradient(170deg, var(--pending), #263f90); }
 .resolver-cell.is-zero { background: linear-gradient(170deg, var(--zero), #820000); }
-.resolver-cell.is-full { background: var(--full); color: #001d00; }
+.resolver-cell.is-full { background: var(--full); }
 .resolver-cell.is-first-blood {
-  background: linear-gradient(115deg, #006400 12%, #008931 40%, #bbff75 52%, #009942 64%, #006400 85%) 45% 50% / 300% 100%;
+  background: #006400;
   box-shadow: inset 0 0 0 2px #45ff50, 0 0 7px #00e60080;
-  text-shadow: 0 1px 2px #002800, 0 0 4px #002800;
-  animation: resolver-first-blood 2.8s ease-in-out infinite;
 }
+.resolver-cell.is-first-blood::before {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  border-radius: 2px;
+  background: linear-gradient(115deg, transparent 20%, #00b66988 40%, #c5ff80de 51%, #17e56877 63%, transparent 80%);
+  animation: resolver-first-blood 3.4s ease-in-out infinite;
+}
+.resolver-judge-fill {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to right, #b44c0d, #ffb24d);
+  pointer-events: none;
+  transform-origin: left center;
+}
+.resolver-judge-fill.is-sweeping { animation: resolver-judging var(--judge-duration) linear both; }
+.resolver-judge-fill.is-fading { animation: resolver-judge-fade var(--score-reveal-duration) ease-out both; }
+.resolver-score-reveal { display: inline-block; animation: resolver-score-reveal var(--score-reveal-duration) ease-out both; }
 .resolver-cell.is-target { outline: 2px solid #ffdf36; outline-offset: 1px; }
 .resolver-cell.is-selecting { animation: resolver-select .75s ease-in-out infinite alternate; }
 .resolver-empty { padding: 16px; color: var(--muted); }
 
-@keyframes resolver-first-blood { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
+@keyframes resolver-first-blood {
+  0%, 14% { transform: translateX(-100%); opacity: 0; }
+  38%, 62% { opacity: 1; }
+  87%, 100% { transform: translateX(100%); opacity: 0; }
+}
+@keyframes resolver-judging {
+  from { transform: scaleX(0); opacity: .93; }
+  to { transform: scaleX(1); opacity: .7; }
+}
+@keyframes resolver-judge-fade { from { opacity: .7; } to { opacity: 0; } }
+@keyframes resolver-score-reveal { from { opacity: 0; transform: translateY(.22em); } to { opacity: 1; transform: translateY(0); } }
 @keyframes resolver-select { to { outline-color: #ffdf3670; } }
 
 .resolver-controls { justify-content: flex-start; border-top: 1px solid #414141; color: var(--muted); font-size: 13px; }
@@ -168,5 +203,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .resolver-row { transition: none; }
-  .resolver-cell.is-first-blood, .resolver-cell.is-selecting { animation: none; }
+  .resolver-cell.is-first-blood::before, .resolver-cell.is-selecting, .resolver-judge-fill, .resolver-score-reveal { animation: none !important; }
+  .resolver-cell.is-first-blood::before { opacity: .5; }
+  .resolver-judge-fill.is-fading { display: none; }
 }

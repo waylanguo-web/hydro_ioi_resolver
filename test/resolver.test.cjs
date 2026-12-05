@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { advancePlayback, buildTimeline, openPlayback, rankBoard } = require('../resolver.ts');
+const { advancePlayback, buildTimeline, openPlayback, playbackStops, rankBoard } = require('../resolver.ts');
 
 let submissionNumber = 0;
 function submit(problem, score, frozen = false, subtasks = undefined, id = String(++submissionNumber).padStart(8, '0')) {
@@ -108,4 +108,28 @@ test('first blood uses the time StrictIOI subtasks reach full marks, independent
   assert.deepEqual(data.initial[1].attempts, [1, 0]);
   assert.deepEqual(snapshots.at(-1).rows[1].attempts, [2, 1]);
   assert.deepEqual(snapshots.at(-1).rows[1].scores, [55.5, 0]);
+});
+
+test('a click runs through unchanged submissions, then stops after a score change and its movement', () => {
+  const { data } = replay([
+    team(1, [submit(0, 50)]),
+    team(2, [submit(0, 0, true), submit(0, 70, true), submit(0, 60, true)]),
+  ], [100]);
+  const verdicts = data.steps.filter((step) => step.kind === 'judge');
+  assert.deepEqual(verdicts.map(({ changesResult }) => changesResult), [false, true, false]);
+  assert.deepEqual(playbackStops(data.steps).map((cursor) => data.steps[cursor].kind), ['frozen', 'bottom', 'move', 'finish']);
+});
+
+test('a ranking tie stops a click even when scores and physical row order stay the same', () => {
+  const calculate = points([100]);
+  const evaluate = (entries) => ({ ...calculate(entries), penalty: entries.length * 10 });
+  const { data } = replay([
+    team(1, [submit(0, 50), submit(0, 40, true)], evaluate),
+    team(2, [submit(0, 50), submit(0, 30)], evaluate),
+  ], [100]);
+  assert.equal(data.steps.some((step) => step.kind === 'move'), false);
+  const judge = data.steps.find((step) => step.kind === 'judge');
+  assert.equal(judge.before.total, judge.after.total);
+  assert.equal(judge.changesResult, true);
+  assert.deepEqual(playbackStops(data.steps).map((cursor) => data.steps[cursor].kind), ['frozen', 'bottom', 'judge', 'finish']);
 });

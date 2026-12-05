@@ -34,7 +34,7 @@ export type Step =
   | { kind: 'frozen' | 'bottom' | 'finish' }
   | { kind: 'team'; team: number }
   | { kind: 'problem'; team: number; problem: number }
-  | { kind: 'judge'; team: number; problem: number; verdict: string; before: CellChange; after: CellChange; reorder: boolean }
+  | { kind: 'judge'; team: number; problem: number; verdict: string; before: CellChange; after: CellChange; reorder: boolean; changesResult: boolean }
   | { kind: 'move'; team: number; problem: number; from: number; to: number };
 
 export type Notice = 'no-freeze' | 'no-frozen-submissions' | 'unjudged' | 'standings-mismatch';

@@ -101,14 +101,14 @@ export function buildTimeline<Entry extends Submission>(
   const official = teams.map(({ official: standing }) => ({ ...standing, pending: [] }));
   const officialRanks = rankBoard(official, info).ranks;
   const rows = initial.slice();
-  let { order } = rankBoard(rows, info);
+  let ranking = rankBoard(rows, info);
   const steps: Step[] = [{ kind: 'frozen' }, { kind: 'bottom' }];
   let lastTeam = -1;
 
   // Revisit the current row after any move. Penalty can also send a team down.
-  let row = order.length - 1;
+  let row = ranking.order.length - 1;
   while (row >= 0) {
-    const team = order[row];
+    const team = ranking.order[row];
     const problem = queue[team].findIndex(({ entries, read }) => read < entries.length);
     if (problem === -1) {
       row--;
@@ -130,10 +130,13 @@ export function buildTimeline<Entry extends Submission>(
         attempts: before.attempts + 1,
       };
       rows[team] = changeCell(previous, problem, after);
-      const rankChanged = previous.total !== after.total || previous.penalty !== after.penalty;
-      if (rankChanged) order = rankBoard(rows, info).order;
-      const nextRow = rankChanged ? order.indexOf(team) : row;
-      steps.push({ kind: 'judge', team, problem, verdict: entry.verdict, before, after, reorder: rankChanged && nextRow === row });
+      const rankingInputChanged = previous.total !== after.total || previous.penalty !== after.penalty;
+      const nextRanking = rankingInputChanged ? rankBoard(rows, info) : ranking;
+      const nextRow = rankingInputChanged ? nextRanking.order.indexOf(team) : row;
+      const changesResult = (before.score ?? 0) !== (after.score ?? 0) || before.total !== after.total
+        || nextRow !== row || (rankingInputChanged && nextRanking.ranks.some((rank, index) => rank !== ranking.ranks[index]));
+      ranking = nextRanking;
+      steps.push({ kind: 'judge', team, problem, verdict: entry.verdict, before, after, reorder: rankingInputChanged && nextRow === row, changesResult });
       if (nextRow !== row) {
         steps.push({ kind: 'move', team, problem, from: row, to: nextRow });
         row = Math.max(row, nextRow);
@@ -160,6 +163,14 @@ export interface Playback {
   cursor: number;
   rows: TeamRow[];
   ranking: ReturnType<typeof rankBoard>;
+}
+
+export function playbackStops(steps: Step[]): number[] {
+  return steps.flatMap((step, index) => {
+    if (step.kind === 'frozen' || step.kind === 'bottom' || step.kind === 'finish') return [index];
+    if (step.kind === 'judge' && step.changesResult) return [steps[index + 1]?.kind === 'move' ? index + 1 : index];
+    return [];
+  });
 }
 
 export function openPlayback(data: ResolverInput): Playback {
