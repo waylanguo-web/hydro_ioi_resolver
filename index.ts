@@ -95,6 +95,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>) {
 
         const payload: ResolverInput = {
           name: tdoc.title, rule: tdoc.rule,
+          medals: tdoc.rule === 'ioi' ? tdoc.ioiMedals : undefined,
           problems: weights.map((weight, index) => {
             let label = '';
             for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) label = String.fromCharCode(65 + (n - 1) % 26) + label;

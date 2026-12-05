@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { advancePlayback, buildTimeline, openPlayback, playbackStops, rankBoard } = require('../resolver.ts');
+const { advancePlayback, buildTimeline, medalForRank, openPlayback, playbackStops, rankBoard } = require('../resolver.ts');
 
 let submissionNumber = 0;
 function submit(problem, score, frozen = false, subtasks = undefined, id = String(++submissionNumber).padStart(8, '0')) {
@@ -143,4 +143,56 @@ test('each new cell gets a cue before judging, even after an unchanged result', 
   const stopped = playbackStops(data.steps).map((cursor) => data.steps[cursor]);
   assert.deepEqual(stopped.map((step) => step.kind), ['frozen', 'bottom', 'problem', 'problem', 'problem', 'finish']);
   assert.deepEqual(stopped.filter((step) => step.kind === 'problem').map(({ team, problem }) => [team, problem]), [[1, 0], [1, 1], [0, 0]]);
+});
+
+test('full marks before the freeze remove later attempts, including unfinished ones, only for that problem', () => {
+  const evaluate = points([100, 50]);
+  const { data, snapshots } = replay([
+    team(1, [
+      submit(0, 100), submit(0, 30), { ...submit(0, 0, true), unjudged: true },
+      submit(1, 0), submit(1, 50, true),
+    ], evaluate),
+  ], [100, 50]);
+  assert.equal(data.notice, undefined);
+  assert.deepEqual(data.initial[0].pending, [0, 1]);
+  assert.deepEqual(data.initial[0].attempts, [1, 1]);
+  assert.deepEqual(data.steps.filter((step) => step.kind === 'judge').map((step) => step.problem), [1]);
+  assert.equal(snapshots.at(-1).rows[0].total, 125);
+});
+
+test('StrictIOI stops when cumulative subtasks reach full marks during the reveal', () => {
+  const evaluate = points([70], true);
+  const { data, snapshots } = replay([
+    team(1, [
+      submit(0, 30, false, { a: 30 }), submit(0, 70, true, { a: 0, b: 70 }),
+      { ...submit(0, 0, true, {}), unjudged: true }, submit(0, 100, true, { a: 30, b: 70 }),
+    ], evaluate),
+  ], [70]);
+  assert.equal(data.notice, undefined);
+  assert.deepEqual(data.initial[0].pending, [1]);
+  assert.equal(data.steps.filter((step) => step.kind === 'judge').length, 1);
+  assert.deepEqual(snapshots.at(-1).rows[0].scores, [70]);
+  assert.deepEqual(data.firstBlood, [0]);
+});
+
+test('post-full attempts leave the reveal penalty and any resulting movement out of the board', () => {
+  const calculate = points([100]);
+  const evaluate = (entries) => ({ ...calculate(entries), penalty: entries.length * 10 });
+  const { data, snapshots } = replay([
+    team(1, [submit(0, 100), submit(0, 60, true), submit(0, 0, true)], evaluate),
+    team(2, [submit(0, 30), submit(0, 100, true)], evaluate),
+  ], [100]);
+  assert.deepEqual(data.initial[0].pending, [0]);
+  assert.equal(data.steps.filter((step) => step.kind === 'judge').length, 1);
+  assert.deepEqual(snapshots.at(-1).rows.map(({ penalty }) => penalty), [10, 20]);
+  assert.deepEqual(snapshots.at(-1).ranking.order, [0, 1]);
+});
+
+test('medals follow cumulative quotas, shared ranks and unranked teams', () => {
+  const quotas = { gold: 1, silver: 2, bronze: 2 };
+  assert.deepEqual([1, null, 1, 3, 4, 5, 6].map((rank) => medalForRank(rank, quotas)),
+    ['gold', undefined, 'gold', 'silver', 'bronze', 'bronze', undefined]);
+  assert.equal(medalForRank(1, { gold: 0, silver: 0, bronze: 1 }), 'bronze');
+  assert.equal(medalForRank(1, { gold: 0, silver: 0, bronze: 0 }), undefined);
+  assert.equal(medalForRank(1), undefined);
 });

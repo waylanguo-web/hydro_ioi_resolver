@@ -1,4 +1,4 @@
-import type { CellChange, ResolverInput, Standing, Step, TeamInfo, TeamRow } from './interface';
+import type { CellChange, Medal, MedalQuotas, ResolverInput, Standing, Step, TeamInfo, TeamRow } from './interface';
 
 interface Submission {
   id: string;
@@ -13,6 +13,17 @@ interface TimelineTeam<Entry extends Submission> {
   submissions: Entry[];
   official: Standing;
   evaluate: (entries: Entry[]) => Standing;
+}
+
+export function medalForRank(rank: number | null, medals?: MedalQuotas): Medal | undefined {
+  if (!medals || rank === null || rank < 1) return undefined;
+  let cutoff = 0;
+  for (const medal of ['gold', 'silver', 'bronze'] as const) {
+    const count = medals[medal];
+    if (Number.isSafeInteger(count) && count > 0) cutoff += count;
+    if (rank <= cutoff) return medal;
+  }
+  return undefined;
 }
 
 export function rankBoard(rows: TeamRow[], teams: TeamInfo[]) {
@@ -54,23 +65,44 @@ export function isFullScore(score: number | null, weight: number): boolean {
   return score !== null && weight > 0 && score >= weight * (1 - 4 * Number.EPSILON);
 }
 
-function findFirstBlood<Entry extends Submission>(teams: TimelineTeam<Entry>[], weights: number[]) {
-  return weights.map((weight, problem) => {
+function prepareTeam<Entry extends Submission>(team: TimelineTeam<Entry>, weights: number[]) {
+  const judged = weights.map((): Entry[] => []);
+  for (const entry of team.submissions) {
+    if (!entry.unjudged) judged[entry.problem].push(entry);
+  }
+  const firstFull = weights.map((weight, problem) => {
+    if (!isFullScore(team.official.scores[problem], weight)) return undefined;
+    const entries = judged[problem];
+    let low = 0;
+    let high = entries.length;
+    // StrictIOI can reach full marks across several submissions. Search the judged prefixes.
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      const score = team.evaluate(entries.slice(0, mid + 1)).scores[problem];
+      if (isFullScore(score, weight)) high = mid;
+      else low = mid + 1;
+    }
+    return entries[low];
+  });
+
+  const complete = new Set<number>();
+  const submissions = team.submissions.filter((entry) => {
+    if (complete.has(entry.problem)) return false;
+    if (entry === firstFull[entry.problem]) complete.add(entry.problem);
+    return true;
+  });
+  // Preserve Hydro's score check. Only rebuild the penalty when the ignored suffix would affect it.
+  const official = team.official.penalty !== undefined && submissions.length !== team.submissions.length
+    ? { ...team.official, penalty: team.evaluate(submissions).penalty } : team.official;
+  return { ...team, submissions, official, firstFull };
+}
+
+function findFirstBlood(teams: { firstFull: (Submission | undefined)[] }[], weights: number[]) {
+  return weights.map((_, problem) => {
     let firstSubmission: string | undefined;
     let firstTeam: number | null = null;
     teams.forEach((team, index) => {
-      if (!isFullScore(team.official.scores[problem], weight)) return;
-      const entries = team.submissions.filter((entry) => entry.problem === problem);
-      // A team's credited score never falls. Find the first submission whose prefix reaches full marks.
-      let low = 0;
-      let high = entries.length;
-      while (low < high) {
-        const mid = Math.floor((low + high) / 2);
-        const score = team.evaluate(entries.slice(0, mid + 1)).scores[problem];
-        if (isFullScore(score, weight)) high = mid;
-        else low = mid + 1;
-      }
-      const candidate = entries[low]?.id;
+      const candidate = team.firstFull[problem]?.id;
       if (candidate !== undefined && (firstSubmission === undefined || candidate < firstSubmission)) {
         firstSubmission = candidate;
         firstTeam = index;
@@ -81,8 +113,9 @@ function findFirstBlood<Entry extends Submission>(teams: TimelineTeam<Entry>[], 
 }
 
 export function buildTimeline<Entry extends Submission>(
-  teams: TimelineTeam<Entry>[], weights: number[], hasFreeze: boolean,
+  input: TimelineTeam<Entry>[], weights: number[], hasFreeze: boolean,
 ): Pick<ResolverInput, 'initial' | 'steps' | 'notice' | 'firstBlood'> {
+  const teams = input.map((team) => prepareTeam(team, weights));
   const info = teams.map((team) => team.info);
   const queue = teams.map(({ submissions }) => weights.map((_, problem) => ({
     entries: submissions.filter((entry) => entry.frozen && entry.problem === problem),

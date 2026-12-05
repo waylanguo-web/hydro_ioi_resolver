@@ -85,7 +85,19 @@
 .resolver-row:nth-child(even) { background: #3c3c3c; }
 .resolver-row.is-active { z-index: 2; background: #183267; box-shadow: inset 3px 0 #8eb1ff; }
 .resolver-row.is-moving { z-index: 3; background: #213f7a; }
-.resolver-rank { text-align: center; color: #efefef; font-size: clamp(23px, 2.65vw, 53px); font-weight: 650; }
+.resolver-rank { display: grid; place-items: center; text-align: center; color: #efefef; font-size: clamp(23px, 2.65vw, 53px); font-weight: 650; }
+.resolver-rank-number, .resolver-medal { grid-area: 1 / 1; }
+.resolver-rank-number { z-index: 1; }
+.resolver-rank.has-medal .resolver-rank-number { color: #211711; font-weight: 750; text-shadow: 0 1px 2px #fff8; }
+.resolver-medal { width: min(96%, calc(var(--row-height) * .89)); height: auto; }
+.resolver-medal.is-gold { --medal-edge: #976017; --medal-ring: #f3c453; --medal-face: #ffe5a1; --medal-ribbon: #ac7825; }
+.resolver-medal.is-silver { --medal-edge: #667887; --medal-ring: #c0d2df; --medal-face: #e9f4fb; --medal-ribbon: #7c95a7; }
+.resolver-medal.is-bronze { --medal-edge: #844832; --medal-ring: #cc8c70; --medal-face: #efbeaa; --medal-ribbon: #a76148; }
+.resolver-medal-ribbon { fill: var(--medal-ribbon); }
+.resolver-medal-edge { fill: var(--medal-edge); stroke: var(--medal-ring); stroke-width: 1.2; }
+.resolver-medal-ring { fill: var(--medal-ring); }
+.resolver-medal-face { fill: var(--medal-face); stroke: var(--medal-edge); stroke-width: .85; }
+.resolver-medal-engraving { fill: none; stroke: var(--medal-edge); stroke-width: 1.25; stroke-linecap: round; opacity: .55; }
 .resolver-total, .resolver-penalty { padding-right: 12px; text-align: right; font-size: clamp(21px, 2.45vw, 46px); font-weight: 640; line-height: 1; }
 .resolver-penalty { color: #dedede; font-size: clamp(17px, 1.95vw, 36px); }
 .resolver-penalty small { display: block; margin-top: .2em; color: #ccc; font-size: .48em; font-weight: 450; }

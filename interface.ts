@@ -11,6 +11,9 @@ export interface TeamInfo {
   unranked: boolean;
 }
 
+export type Medal = 'gold' | 'silver' | 'bronze';
+export type MedalQuotas = Record<Medal, number>;
+
 export interface Standing {
   total: number;
   penalty?: number;
@@ -46,6 +49,7 @@ export interface ResolverInput {
   teams: TeamInfo[];
   initial: TeamRow[];
   firstBlood: (number | null)[];
+  medals?: MedalQuotas;
   steps: Step[];
   notice?: Notice;
 }

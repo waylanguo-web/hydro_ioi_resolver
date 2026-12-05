@@ -1,6 +1,6 @@
 import { addPage, NamedPage, React, ReactDOM } from '@hydrooj/ui-default';
-import type { Notice, ResolverInput, Step } from '../interface';
-import { advancePlayback, isFullScore, openPlayback, playbackStops } from '../resolver';
+import type { Medal, Notice, ResolverInput, Step } from '../interface';
+import { advancePlayback, isFullScore, medalForRank, openPlayback, playbackStops } from '../resolver';
 import { animateStage } from './motion';
 
 const notices: Record<Notice, string> = {
@@ -13,6 +13,19 @@ const notices: Record<Notice, string> = {
 const format = new Intl.NumberFormat('zh-CN', { maximumSignificantDigits: 15, useGrouping: false });
 const score = (n: number) => format.format(n);
 type Judgement = Extract<Step, { kind: 'judge' }>;
+const medalLabels: Record<Medal, string> = { gold: '金牌', silver: '银牌', bronze: '铜牌' };
+
+function RankMedal({ tier }: { tier: Medal }) {
+  return (
+    <svg className={`resolver-medal is-${tier}`} viewBox="0 0 72 76" aria-hidden="true" focusable="false">
+      <path className="resolver-medal-ribbon" d="M17 46 11 73l13-6 8 6 5-22m18-5 6 27-13-6-8 6-5-22" />
+      <path className="resolver-medal-edge" d="m36 7 7 4 8-1 5 6 8 3 2 8 5 6-2 8 2 8-6 5-3 8-8 1-6 6-8-2-4 2-4-2-8 2-6-6-8-1-3-8-6-5 2-8-2-8 5-6 2-8 8-3 5-6 8 1Z" />
+      <circle className="resolver-medal-ring" cx="36" cy="37" r="26" />
+      <circle className="resolver-medal-face" cx="36" cy="37" r="22.5" />
+      <path className="resolver-medal-engraving" d="M16 29c-3 11 2 22 9 27m31-27c3 11-2 22-9 27M23 17a23 23 0 0 1 26 0" />
+    </svg>
+  );
+}
 
 function resultColor(value: number | null, weight: number, pending: number, attempts: number, firstBlood: boolean) {
   if (pending > 0) return 'pending';
@@ -223,13 +236,18 @@ function Resolver({ data }: { data: ResolverInput }) {
               const selected = active === team;
               const movement = selected && step.kind === 'move';
               const showingPosition = selected && motionRow !== null && !info.unranked;
+              const rank = ranking.ranks[team];
+              const medal = showingPosition ? undefined : medalForRank(rank, data.medals);
+              const rankLabel = info.unranked ? '打星队伍' : showingPosition ? `移动中，第 ${motionRow} 行`
+                : medal ? `第 ${rank} 名，${medalLabels[medal]}区` : undefined;
               return (
                 <div key={info.id} ref={(element) => { if (element) rows.current.set(team, element); else rows.current.delete(team); }}
                   role="row" aria-rowindex={index + 2}
                   className={`resolver-row resolver-grid${selected ? ' is-active' : ''}${movement ? ' is-moving' : ''}`}
                   style={{ '--row-index': index } as React.CSSProperties}>
-                  <span className="resolver-rank" role="cell" aria-label={info.unranked ? '打星队伍' : showingPosition ? `移动中，第 ${motionRow} 行` : undefined}>
-                    {showingPosition ? motionRow : ranking.ranks[team] ?? '★'}
+                  <span className={`resolver-rank${medal ? ' has-medal' : ''}`} role="cell" aria-label={rankLabel} title={medal ? medalLabels[medal] : undefined}>
+                    {medal && <RankMedal tier={medal} />}
+                    <span className="resolver-rank-number">{showingPosition ? motionRow : rank ?? '★'}</span>
                   </span>
                   <div className="resolver-avatar" aria-hidden="true">
                     {info.avatar && <img src={info.avatar} alt="" loading="lazy" />}
