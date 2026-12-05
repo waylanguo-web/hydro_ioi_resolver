@@ -1,89 +1,112 @@
 import {
-  avatar,
-  ContestModel,
-  ContestNotEndedError,
-  Context,
-  PERM,
-  Schema,
-  STATUS_SHORT_TEXTS,
-  UserModel,
+  avatar, ContestModel, ContestNotEndedError, Context, NotFoundError, PERM, RecordModel, Schema,
+  STATUS, STATUS_SHORT_TEXTS, UserModel,
 } from 'hydrooj';
-import { ResolverInput } from './interface';
+import type { ContestJournalEntry } from 'hydrooj';
+import type { ResolverInput, Standing } from './interface';
+import { buildTimeline } from './resolver';
 
 export const Config = Schema.object({
   requireEditPerm: Schema.boolean().default(true).description('Require contest edit permission for resolver page'),
 });
 
-function clampScore(value: unknown): number {
-  const score = Number(value);
-  if (!Number.isFinite(score)) return 0;
-  return Math.max(0, Math.min(100, Math.round(score)));
-}
+const rules = ['ioi', 'strictioi'];
+const unfinished = new Set<number>([STATUS.STATUS_WAITING, STATUS.STATUS_FETCHED, STATUS.STATUS_COMPILING, STATUS.STATUS_JUDGING]);
 
-function toVerdict(score: number): 'AC' | `P${number}` {
-  if (score >= 100) return 'AC';
-  return `P${score}`;
+function isUnjudged(status: number) {
+  return !Number.isFinite(status) || unfinished.has(status);
 }
 
 export function apply(ctx: Context, config: ReturnType<typeof Config>) {
   ctx.inject(['scoreboard'], ({ scoreboard }) => {
     scoreboard.addView('ioi-resolver', 'IOI Resolver', { tdoc: 'tdoc' }, {
       async display({ tdoc }) {
-        if (!ContestModel.isDone(tdoc)) throw new ContestNotEndedError();
+        if (tdoc.rule !== 'ioi' && tdoc.rule !== 'strictioi') throw new NotFoundError('View ioi-resolver not found');
+        if (!ContestModel.isDone(tdoc)) throw new ContestNotEndedError(tdoc.domainId, tdoc.docId);
         if (!this.user.own(tdoc)) {
           if (config.requireEditPerm) this.checkPerm(PERM.PERM_EDIT_CONTEST);
           else this.checkPerm(PERM.PERM_VIEW_CONTEST_HIDDEN_SCOREBOARD);
         }
 
         const teams = await ContestModel.getMultiStatus(tdoc.domainId, { docId: tdoc.docId }).toArray();
-        const udict = await UserModel.getList(tdoc.domainId, teams.map((team) => team.uid));
-        const unknownSchool = this.translate('Unknown School');
-        const pidIndex = new Map<number, string>(tdoc.pids.map((pid, idx) => [pid, String.fromCharCode(65 + idx)]));
-        const duration = Math.floor((tdoc.endAt.getTime() - tdoc.beginAt.getTime()) / 1000);
-        const lockAt = tdoc.lockAt?.getTime() ?? tdoc.endAt.getTime();
-        const frozen = Math.floor((lockAt - tdoc.beginAt.getTime()) / 1000);
+        const [users, records] = await Promise.all([
+          UserModel.getList(tdoc.domainId, teams.map((team) => team.uid)),
+          // StrictIOI rewrites journal status to an aggregate subtask status. Use the record's actual verdict.
+          tdoc.rule === 'strictioi'
+            ? RecordModel.getMulti(tdoc.domainId, { contest: tdoc.docId }, { projection: { _id: 1, status: 1 } }).toArray()
+            : [],
+        ]);
+        const recordStatuses = new Map(records.map((record) => [record._id.toHexString(), record.status]));
+        const unlock = { ...tdoc, unlocked: true };
+        const begin = tdoc.beginAt.getTime();
+        const end = tdoc.endAt.getTime();
+        const lock = tdoc.lockAt?.getTime() ?? end;
+        const hasFreeze = lock < end;
+        const usePenalty = ContestModel.hasIoiPenalty(tdoc);
+        const indices = new Map(tdoc.pids.map((pid, index) => [pid, index]));
+        const weights = tdoc.pids.map((pid) => tdoc.score?.[pid] || 100);
+        const rule = ContestModel.RULES[tdoc.rule];
 
-        const submissions = teams.flatMap((team) => {
-          const journal = (team.journal || [])
-            .filter((entry) => tdoc.pids.includes(entry.pid))
-            .sort((a, b) => a.rid.getTimestamp().getTime() - b.rid.getTimestamp().getTime());
-          return journal.map((entry) => {
-            const score = clampScore(entry.score);
-            const status = STATUS_SHORT_TEXTS[entry.status] || 'RJ';
-            return {
-              team: String(team.uid),
-              problem: String(entry.pid),
-              score,
-              verdict: toVerdict(score),
-              status,
-              time: Math.floor((entry.rid.getTimestamp().getTime() - tdoc.beginAt.getTime()) / 1000),
-            };
-          });
+        const score = (standing: { score?: number; penalty?: number; detail?: Record<number, { score?: number }> }): Standing => ({
+          total: standing.score ?? 0,
+          ...(usePenalty ? { penalty: standing.penalty ?? 0 } : {}),
+          scores: tdoc.pids.map((pid, index) => {
+            const points = standing.detail?.[pid]?.score;
+            if (points === undefined) return null;
+            return usePenalty ? ContestModel.scaleIoiScore(tdoc, pid, points) : (weights[index] * points) / 100;
+          }),
         });
 
-        this.response.body = {
-          payload: {
-            name: tdoc.title,
-            duration,
-            frozen,
-            problems: tdoc.pids.map((pid) => ({
-              id: String(pid),
-              name: pidIndex.get(pid) || String(pid),
-              weight: Number(tdoc.score?.[pid] || 100),
-            })),
-            teams: teams.map((team) => ({
-              id: String(team.uid),
-              name: udict[team.uid]?.displayName || udict[team.uid]?.uname || `U${team.uid}`,
-              avatar: avatar(udict[team.uid]?.avatar),
-              institution: udict[team.uid]?.school || unknownSchool,
-              exclude: team.unrank,
-            })),
+        const inputs = teams.map((team) => {
+          const user = users[team.uid];
+          const start = tdoc.duration ? Math.max(begin, team.startAt?.getTime() ?? begin) : begin;
+          const durationEnd = tdoc.duration ? start + Math.floor(tdoc.duration * 3_600_000) : end;
+          const stop = Math.min(end, team.endAt?.getTime() ?? durationEnd, durationEnd);
+          const journal = [...(team.journal ?? [])].sort((a, b) => a.rid.getTimestamp().getTime() - b.rid.getTimestamp().getTime());
+          const evaluate = (entries: ContestJournalEntry[]) => {
+            // Native StrictIOI stat mutates journal entries. Each replay must start from the original values.
+            const copy = entries.map((entry) => ({ ...entry }));
+            const standing = usePenalty
+              ? ContestModel.getIoiPenaltyStanding(unlock, { ...team, journal: copy })
+              : rule.stat(unlock, copy);
+            return score(standing);
+          };
+          const submissions = journal.flatMap((entry) => {
+            const time = entry.rid.getTimestamp().getTime();
+            const problem = indices.get(entry.pid);
+            if (problem === undefined || time < start || time > stop) return [];
+            const status = recordStatuses.get(entry.rid.toHexString()) ?? entry.status;
+            return [{
+              entry, problem, frozen: hasFreeze && time > lock, unjudged: isUnjudged(status),
+              verdict: STATUS_SHORT_TEXTS[status] ?? '已评测',
+            }];
+          });
+          return {
+            info: {
+              id: team.uid, name: user?.displayName || user?.uname || `U${team.uid}`,
+              avatar: avatar(user?.avatar), institution: user?.school, unranked: !!team.unrank,
+            },
             submissions,
-          } as ResolverInput,
+            official: usePenalty || ContestModel.isLocked(tdoc) ? evaluate(journal) : score(team),
+            evaluate: (entries: typeof submissions) => evaluate(entries.map(({ entry }) => entry)),
+          };
+        });
+
+        const payload: ResolverInput = {
+          name: tdoc.title, rule: tdoc.rule,
+          problems: weights.map((weight, index) => {
+            let label = '';
+            for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) label = String.fromCharCode(65 + (n - 1) % 26) + label;
+            return { label, weight };
+          }),
+          teams: inputs.map(({ info }) => info),
+          ...buildTimeline(inputs, weights.length, hasFreeze),
         };
+        this.response.addHeader('Cache-Control', 'private, no-store');
+        this.response.body = { payload };
         this.response.template = 'resolver.html';
       },
-      supportedRules: ['ioi', 'strictioi'],
+      supportedRules: rules,
     });
   });
 }

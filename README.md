@@ -1,60 +1,23 @@
-# hydrooj-ioi-resolver
+# HydroOJ IOI Resolver
 
-HydroOJ 的 IOI/StrictIOI 封榜滾榜插件。
+HydroOJ 的 IOI / StrictIOI 封榜滚榜插件。适用于比赛结束后的投屏演示。
 
-此插件會新增一個排行榜檢視 `IOI Resolver`，可在比賽結束後逐步揭曉封榜期間提交，並在每一步揭曉後即時重排名次。
+## 安装
 
-## 功能特色
+将仓库放到 HydroOJ 插件目录，运行 `hydrooj addon add /绝对路径/hydro_ioi_resolver`，然后重启 HydroOJ。插件使用 HydroOJ 5.0.7 提供的计分接口和前端依赖。
 
-- 新增排行榜檢視：`IOI Resolver`
-- 支援賽制：`ioi`、`strictioi`
-- 封榜後逐步揭曉（step-by-step reveal）
-- 每一步揭曉後即時重算排名
-- 支援部分分數更新（例如 `P30 -> P70 -> AC`）
-- 支援鍵盤操作：`Right Arrow` / `N` / `Space` 下一步
+## 使用
 
-## 安裝
+1. 登录有比赛编辑权限的账号，在已结束的 IOI / StrictIOI 比赛排行榜选择 **IOI Resolver**。
+2. 屏幕先显示冻结时的成绩。前进一步定位到榜尾，再依次聚焦队伍、选题、揭晓判定。涨分后如有排名变化会播放队伍移动，并继续处理当前榜行。
+3. 按 `→`、`N` 或空格前进，按 `←` 回退，按 `0` 重开。底部也可控制连播、倍速、暂停和全屏。
 
-將本套件放在 Hydro 插件目錄後，在本資料夾安裝依賴：
+题目单元格的 `+n` 表示仍有 `n` 次封榜提交待揭晓。没有有效封榜或待揭提交时显示静态榜；存在未终判提交或与 Hydro 的最终成绩不一致时，页面会显示对应原因。
 
-```bash
-npm install
-```
+## 权限配置
 
-## 設定
+默认 `requireEditPerm: true`，非比赛所有者须具备 `PERM_EDIT_CONTEST`。将该项设为 `false` 后改为检查 `PERM_VIEW_CONTEST_HIDDEN_SCOREBOARD`。Hydro 的原排行榜访问权限仍适用。
 
-可選設定如下：
+## 测试
 
-```yaml
-ioi-resolver:
-  requireEditPerm: true
-```
-
-- `requireEditPerm: true`（預設）
-  需要 `PERM_EDIT_CONTEST` 才能開啟滾榜頁。
-- `requireEditPerm: false`
-  改為需要 `PERM_VIEW_CONTEST_HIDDEN_SCOREBOARD`。
-
-## 使用方式
-
-1. 進入已結束的 IOI/StrictIOI 比賽排行榜。
-2. 在 scoreboard view selector 選擇 `IOI Resolver`。
-3. 使用鍵盤控制滾榜：
-   - `Right Arrow` / `N` / `Space`：揭曉下一步
-
-## 計分與揭曉規則
-
-- 封榜前：每題採目前最佳分數。
-- 封榜後：先以凍結狀態顯示（`舊分數 + [凍結提交數]`）。
-- 揭曉時：
-  - 該題分數更新為封榜區間內最佳分數（若更高才更新）。
-  - 隊伍總分只加上差額（delta），避免重複計分。
-  - 同步重排名次。
-
-範例：某題從 `30` 分揭曉到 `70` 分，總分只增加 `40`；再從 `70` 到 `100`，總分只再增加 `30`。
-
-## 注意事項
-
-- 只能在「比賽結束後」使用滾榜。
-- 本插件是 IOI 分數制滾榜，不適用 ACM/ICPC 罰時解題數模型。
-- 打星隊伍（`unrank`）仍可顯示於榜單，但不計正式名次。
+使用 Node.js 24 运行 `npm test`，覆盖揭榜顺序、倒放、StrictIOI 子任务累计、小数权重、并列、打星和 IOI 罚时移动。

@@ -1,0 +1,123 @@
+.resolver-loading { padding: 2rem; }
+
+.resolver-shell {
+  --row-height: 64px;
+  --gutter: clamp(12px, 2.4vw, 36px);
+  --ink: #edf2f9;
+  --muted: #a8b7cd;
+  --line: #344358;
+  --accent: #6ee7e0;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-height: 340px;
+  padding-inline: var(--gutter);
+  overflow: hidden;
+  background: #101923;
+  color: var(--ink);
+  font-family: system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.resolver-top, .resolver-controls {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  padding-block: 14px;
+}
+
+.resolver-top h1 { margin: 0; color: var(--ink); font-size: clamp(22px, 3.2vw, 44px); line-height: 1.1; overflow-wrap: anywhere; }
+.resolver-rule { margin: 0 0 4px; color: var(--accent); font-size: 13px; letter-spacing: .06em; }
+.resolver-speech { display: grid; gap: 2px; font-size: clamp(15px, 1.7vw, 24px); }
+.resolver-subject { color: var(--muted); font-size: .72em; }
+
+.resolver-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  scrollbar-color: #536783 #141f2c;
+}
+
+.resolver-board { min-width: max(100%, calc(288px + var(--problem-count) * 61px)); }
+.resolver-grid {
+  display: grid;
+  grid-template-columns: var(--columns);
+  align-items: center;
+  gap: 6px;
+  padding-inline: 8px;
+  text-align: center;
+}
+
+.resolver-columns {
+  position: sticky;
+  z-index: 4;
+  top: 0;
+  min-height: 48px;
+  background: #233044;
+  color: #dae5f3;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.resolver-columns > :nth-child(2) { text-align: left; }
+.resolver-shell small { display: block; font-size: .72em; color: var(--muted); }
+.resolver-rows { position: relative; height: calc(var(--team-count) * var(--row-height)); min-height: var(--row-height); }
+.resolver-row {
+  position: absolute;
+  inset: 0 0 auto;
+  box-sizing: border-box;
+  height: var(--row-height);
+  transform: translateY(calc(var(--row-index) * var(--row-height)));
+  transition: transform var(--motion) cubic-bezier(.2, .72, .25, 1), background-color 160ms;
+  border-bottom: 1px solid #28374b;
+  background: #182535;
+}
+
+.resolver-row:nth-child(even) { background: #1b293a; }
+.resolver-row.is-active { z-index: 2; background: #224254; box-shadow: inset 3px 0 var(--accent); }
+.resolver-row.is-moving { z-index: 3; background: #275365; }
+.resolver-rank, .resolver-total { font-size: clamp(16px, 2vw, 26px); font-weight: 750; }
+.resolver-identity { display: flex; min-width: 0; gap: 8px; align-items: center; text-align: left; }
+.resolver-identity img { flex: none; width: 32px; height: 32px; border-radius: 50%; object-fit: cover; }
+.resolver-identity span { min-width: 0; }
+.resolver-identity strong, .resolver-identity small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.resolver-cell { display: flex; align-items: center; justify-content: center; gap: 3px; min-height: 34px; padding: 3px; border-radius: 4px; background: #223247; font-size: clamp(13px, 1.65vw, 20px); }
+.resolver-cell.has-pending { background: #473a27; color: #ffebc6; }
+.resolver-cell.has-pending small { color: #ffcf7d; }
+.resolver-cell.is-target { outline: 2px solid var(--accent); outline-offset: 1px; }
+.resolver-cell.gained { background: #0e563f; color: #c8ffe5; }
+.resolver-cell.no-gain { background: #3c4a5c; }
+.resolver-empty { padding: 16px; color: var(--muted); }
+
+.resolver-controls { justify-content: flex-start; color: var(--muted); font-size: 14px; }
+.resolver-controls button, .resolver-controls select {
+  min-height: 34px;
+  padding: 4px 10px;
+  border: 1px solid #4d637e;
+  border-radius: 5px;
+  background: #233349;
+  color: var(--ink);
+  font: inherit;
+}
+.resolver-controls button { cursor: pointer; }
+.resolver-controls .resolver-primary { border-color: var(--accent); background: var(--accent); color: #142631; font-weight: 750; }
+.resolver-controls button:disabled { opacity: .48; cursor: default; }
+.resolver-controls :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.resolver-progress { display: inline-flex; align-items: center; gap: 8px; }
+.resolver-progress progress { width: clamp(55px, 12vw, 180px); accent-color: var(--accent); }
+.resolver-fullscreen { margin-inline-start: auto; }
+
+@media (max-width: 620px) {
+  .resolver-shell { --row-height: 56px; }
+  .resolver-top, .resolver-controls { gap: 6px 10px; padding-block: 8px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .resolver-row { transition: none; }
+}

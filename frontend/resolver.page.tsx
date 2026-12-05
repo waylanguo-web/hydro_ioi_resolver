@@ -1,371 +1,205 @@
-import {
-  addPage,
-  NamedPage,
-  React,
-  ReactDOM,
-} from '@hydrooj/ui-default';
-import useKey from 'react-use/lib/useKey';
-import { ResolverInput } from '../interface';
+import { addPage, NamedPage, React, ReactDOM } from '@hydrooj/ui-default';
+import type { Notice, ResolverInput, Step } from '../interface';
+import { advancePlayback, openPlayback } from '../resolver';
 
-const SKIP_STATUS = new Set(['CE', 'SE', 'FE', 'IGN']);
-
-type TeamState = {
-  id: string;
-  rank: number;
-  score: number;
-  ranked: boolean;
-  problems: ProblemState[];
+const notices: Record<Notice, string> = {
+  'no-freeze': '比赛未设置有效的封榜时间，当前显示比赛成绩。',
+  'no-frozen-submissions': '封榜期间没有待揭晓的提交。',
+  unjudged: '仍有提交未完成评测。请等待评测结束后刷新页面。',
+  'standings-mismatch': '重建成绩与 Hydro 原榜不一致。请核对比赛记录后刷新页面。',
 };
 
-type ProblemState = {
-  id: string;
-  label: string;
-  weight: number;
-  oldScore: number;
-  frozenBestScore: number;
-  oldSubmissions: number;
-  frozenSubmissions: number;
-  frozenScores: number[];
-};
+const format = new Intl.NumberFormat('zh-CN', { maximumSignificantDigits: 15, useGrouping: false });
+const score = (n: number) => format.format(n);
 
-type RevealOperation = {
-  teamId: string;
-  problemId: string;
-};
-
-type DisplaySettings = {
-  showAvatar: boolean;
-  showSchool: boolean;
-};
-
-interface MainProps extends DisplaySettings {
-  data: ResolverInput;
-}
-
-function status(problem: ProblemState): 'ac' | 'frozen' | 'partial' | 'failed' | 'untouched' {
-  if (problem.oldScore >= 100) return 'ac';
-  if (problem.frozenSubmissions > 0) return 'frozen';
-  if (problem.oldSubmissions > 0 && problem.oldScore > 0) return 'partial';
-  if (problem.oldSubmissions > 0) return 'failed';
-  return 'untouched';
-}
-
-function scoreText(problem: ProblemState): string {
-  const st = status(problem);
-  if (st === 'ac') return '100';
-  if (st === 'frozen') return `${problem.oldScore}+[${problem.frozenSubmissions}]`;
-  if (st === 'partial' || st === 'failed') return `${problem.oldScore}`;
-  return problem.label;
-}
-
-function weighted(problem: ProblemState): number {
-  return (problem.oldScore * problem.weight) / 100;
-}
-
-function recalcTeamScore(team: TeamState): void {
-  team.score = Math.round(team.problems.reduce((sum, problem) => sum + weighted(problem), 0));
-}
-
-function rankTeams(teams: TeamState[]): number[] {
-  teams.forEach(recalcTeamScore);
-  const sorted = [...teams]
-    .map((team, index) => ({ team, index }))
-    .sort((a, b) => {
-      if (b.team.score !== a.team.score) return b.team.score - a.team.score;
-      return a.team.id.localeCompare(b.team.id);
-    });
-  let shownRank = 1;
-  for (let i = 0; i < sorted.length; i++) {
-    if (sorted[i].team.ranked) {
-      sorted[i].team.rank = shownRank;
-      shownRank += 1;
-    } else {
-      sorted[i].team.rank = -1;
-    }
+function describe(step: Step, data: ResolverInput) {
+  if (step.kind === 'frozen') return data.notice ? notices[data.notice] : '封榜时的排行榜';
+  if (step.kind === 'bottom') return '从榜尾开始揭晓';
+  if (step.kind === 'finish') return '揭榜完成，最终排行榜';
+  if (step.kind === 'team') return `正在揭晓 ${data.teams[step.team].name}`;
+  if (step.kind === 'move') return `由第 ${step.from + 1} 行移动到第 ${step.to + 1} 行`;
+  if (step.kind === 'judge') {
+    const delta = step.after.total - step.before.total;
+    return `${step.verdict} · ${delta > 0 ? `+${score(delta)} 分` : '分数不变'}`;
   }
-  return sorted.map((item) => item.index);
+  return `等待揭晓 ${'problem' in step ? data.problems[step.problem].label : ''} 题`;
 }
 
-function buildStates(data: ResolverInput): TeamState[] {
-  const teamMap = new Map<string, TeamState>();
-  for (const team of data.teams) {
-    teamMap.set(team.id, {
-      id: team.id,
-      rank: 0,
-      score: 0,
-      ranked: !team.exclude,
-      problems: data.problems.map((problem) => ({
-        id: problem.id,
-        label: problem.name,
-        weight: problem.weight,
-        oldScore: 0,
-        frozenBestScore: 0,
-        oldSubmissions: 0,
-        frozenSubmissions: 0,
-        frozenScores: [],
-      })),
-    });
-  }
+function Resolver({ data }: { data: ResolverInput }) {
+  const [state, setState] = React.useState(() => openPlayback(data));
+  const [playing, setPlaying] = React.useState(false);
+  const [speed, setSpeed] = React.useState(1);
+  const [fullscreen, setFullscreen] = React.useState(false);
+  const [fullscreenError, setFullscreenError] = React.useState(false);
+  const root = React.useRef<HTMLDivElement>(null);
+  const viewport = React.useRef<HTMLDivElement>(null);
+  const rows = React.useRef(new Map<number, HTMLDivElement>());
+  const lockedUntil = React.useRef(0);
+  const { cursor, ranking } = state;
+  const end = data.steps.length - 1;
+  const step = data.steps[cursor];
+  const active = 'team' in step ? step.team : null;
+  const problem = 'problem' in step ? step.problem : null;
+  const showPenalty = data.initial.some((row) => row.penalty !== undefined);
+  const columnCount = data.problems.length;
 
-  const submissions = [...data.submissions]
-    .filter((submission) => !SKIP_STATUS.has(submission.status))
-    .sort((a, b) => a.time - b.time);
+  const change = React.useCallback((direction: 1 | -1) => {
+    setPlaying(false);
+    if (performance.now() < lockedUntil.current) return;
+    lockedUntil.current = performance.now() + (step.kind === 'move' ? 420 : 140) / speed;
+    setState((current) => advancePlayback(data, current, direction));
+  }, [data, speed, step.kind]);
 
-  for (const submission of submissions) {
-    const team = teamMap.get(submission.team);
-    if (!team) continue;
-    const problem = team.problems.find((item) => item.id === submission.problem);
-    if (!problem) continue;
+  const reset = React.useCallback(() => {
+    setPlaying(false);
+    lockedUntil.current = 0;
+    setState(openPlayback(data));
+  }, [data]);
 
-    if (submission.time > data.frozen) {
-      problem.frozenSubmissions += 1;
-      problem.frozenScores.push(submission.score);
-      if (submission.score > problem.frozenBestScore) {
-        problem.frozenBestScore = submission.score;
-      }
-    } else {
-      problem.oldSubmissions += 1;
-      if (submission.score > problem.oldScore) {
-        problem.oldScore = submission.score;
-      }
-    }
-  }
+  React.useEffect(() => {
+    if (!playing || cursor >= end) return;
+    const delay = (step.kind === 'move' ? 850 : step.kind === 'judge' ? 650 : 480) / speed;
+    const timer = window.setTimeout(() => {
+      setState((current) => advancePlayback(data, current, 1));
+      if (cursor + 1 === end) setPlaying(false);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [cursor, data, end, playing, speed, step.kind]);
 
-  const teams = [...teamMap.values()];
-  rankTeams(teams);
-  return teams;
-}
-
-function cloneTeams(teams: TeamState[]): TeamState[] {
-  return JSON.parse(JSON.stringify(teams)) as TeamState[];
-}
-
-function getNextRevealable(team: TeamState): ProblemState | undefined {
-  return team.problems.find((problem) => problem.frozenSubmissions > 0 && problem.frozenScores.length > 0);
-}
-
-function applyReveal(teams: TeamState[], operation: RevealOperation): void {
-  const team = teams.find((item) => item.id === operation.teamId);
-  if (!team) return;
-  const problem = team.problems.find((item) => item.id === operation.problemId);
-  if (!problem) return;
-
-  // Reveal one frozen submission (per-testset) at a time.
-  const oldWeighted = weighted(problem);
-  const nextScore = problem.frozenScores.shift();
-  if (typeof nextScore === 'number') {
-    problem.frozenSubmissions = Math.max(0, problem.frozenSubmissions - 1);
-    if (nextScore > problem.oldScore) {
-      problem.oldScore = nextScore;
-    }
-    // Update best remaining frozen score
-    problem.frozenBestScore = problem.frozenScores.reduce((m, v) => Math.max(m, v), 0);
-  }
-
-  // IOI partial scores are accumulated as score delta on each reveal.
-  const delta = Math.round(weighted(problem) - oldWeighted);
-  team.score += delta;
-}
-
-function operationsFor(teams: TeamState[]): RevealOperation[] {
-  const sandbox = cloneTeams(teams);
-  let order = rankTeams(sandbox);
-  const operations: RevealOperation[] = [];
-
-  for (let visualRank = order.length - 1; visualRank >= 0; visualRank--) {
-    const teamIndex = order[visualRank];
-    const team = sandbox[teamIndex];
-    while (team) {
-      const next = getNextRevealable(team);
-      if (!next) break;
-
-      operations.push({ teamId: team.id, problemId: next.id });
-      applyReveal(sandbox, { teamId: team.id, problemId: next.id });
-
-      const nextOrder = rankTeams(sandbox);
-      if (JSON.stringify(order) !== JSON.stringify(nextOrder)) {
-        order = nextOrder;
-        visualRank += 1;
-        break;
-      }
-    }
-  }
-
-  return operations;
-}
-
-async function scrollTo(offset: number): Promise<void> {
-  const target = Math.max(0, Math.round(offset));
-  await new Promise<void>((resolve) => {
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      window.removeEventListener('scroll', onScroll);
-      window.clearTimeout(timerId);
-      resolve();
+  React.useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.repeat || event.altKey || event.ctrlKey || event.metaKey
+        || (event.target instanceof HTMLElement && (event.target.isContentEditable
+          || event.target.closest('input, select, textarea') || (event.code === 'Space' && event.target.closest('button'))))) return;
+      const key = event.key.toLowerCase();
+      if (key === 'arrowright' || key === 'n' || event.code === 'Space') change(1);
+      else if (key === 'arrowleft') change(-1);
+      else if (key === '0') reset();
+      else return;
+      event.preventDefault();
     };
-
-    const onScroll = () => {
-      if (Math.round(window.pageYOffset) === target) {
-        finish();
-      }
+    const onFullscreen = () => setFullscreen(document.fullscreenElement === root.current);
+    window.addEventListener('keydown', onKey);
+    document.addEventListener('fullscreenchange', onFullscreen);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('fullscreenchange', onFullscreen);
     };
+  }, [change, reset]);
 
-    const timerId = window.setTimeout(finish, 1200);
-    window.addEventListener('scroll', onScroll);
-    window.scrollTo({
-      top: target,
-      behavior: 'smooth',
-    });
-    window.requestAnimationFrame(onScroll);
-    window.requestAnimationFrame(() => window.requestAnimationFrame(onScroll));
-  });
-}
-
-function start(data: ResolverInput, options: DisplaySettings): void {
-  document.title = `${data.name} - IOI Resolver`;
-  const title = document.querySelector('.header .title');
-  if (title) title.textContent = data.name;
-
-  function MainList(props: MainProps) {
-    const teams = React.useMemo(() => buildStates(props.data), [props.data]);
-    const ops = React.useMemo(() => operationsFor(teams), [teams]);
-
-    const [selectedTeam, setSelectedTeam] = React.useState('');
-    const [selectedProblem, setSelectedProblem] = React.useState<string | null>(null);
-    const [opIndex, setOpIndex] = React.useState(0);
-    const [, setRenderToken] = React.useState(0);
-
-    const orderRef = React.useRef(rankTeams(teams));
-
-    async function updateRankAnimation() {
-      orderRef.current = rankTeams(teams);
-    }
-
-    const runningRef = React.useRef(false);
-
-    async function runNext() {
-      if (runningRef.current) {
-        return;
+  React.useEffect(() => {
+    const panel = viewport.current;
+    if (!panel) return;
+    const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches || speed === 4 ? 'instant' : 'smooth';
+    if (step.kind === 'bottom') panel.scrollTo({ top: panel.scrollHeight, behavior });
+    else if (step.kind === 'frozen' || step.kind === 'finish') panel.scrollTo({ top: 0, behavior });
+    else if (active !== null) {
+      const position = ranking.order.indexOf(active);
+      const row = rows.current.get(active);
+      if (!row || position < 0) return;
+      const top = row.offsetHeight * (position + 0.5) - panel.clientHeight / 2;
+      const target = problem === null ? null : row.querySelector<HTMLElement>(`[data-problem="${problem}"]`);
+      let { scrollLeft: left } = panel;
+      if (target) {
+        if (target.offsetLeft < left) left = target.offsetLeft;
+        if (target.offsetLeft + target.offsetWidth > left + panel.clientWidth) left = target.offsetLeft + target.offsetWidth - panel.clientWidth;
       }
-      runningRef.current = true;
-      try {
-        const op = ops[opIndex];
-        if (!op) {
-          return;
-        }
-
-        const position = orderRef.current.indexOf(teams.findIndex((team) => team.id === op.teamId));
-        await scrollTo(position * 86 - window.innerHeight + 270);
-        setSelectedTeam(op.teamId);
-        setSelectedProblem(op.problemId);
-
-        await new Promise((resolve) => setTimeout(resolve, 700));
-        applyReveal(teams, op);
-        setSelectedProblem(null);
-
-        const before = JSON.stringify(orderRef.current);
-        const afterOrder = rankTeams(teams);
-        const after = JSON.stringify(afterOrder);
-        if (before !== after) {
-          await updateRankAnimation();
-        }
-
-        setOpIndex((value) => value + 1);
-        setRenderToken((value) => value + 1);
-      } finally {
-        runningRef.current = false;
-      }
+      panel.scrollTo({ top: Math.max(0, top), left, behavior });
     }
+  }, [active, problem, ranking.order, speed, step.kind]);
 
-    useKey(
-      (event: KeyboardEvent) => event.key === 'ArrowRight' || event.key === 'n' || event.key === 'N' || event.code === 'Space' || event.key === ' ',
-      () => {
-        runNext();
-      },
-      {},
-      [opIndex, ops],
-    );
+  async function toggleFullscreen() {
+    setFullscreenError(false);
+    try {
+      if (document.fullscreenElement === root.current) await document.exitFullscreen();
+      else await root.current?.requestFullscreen();
+    } catch {
+      setFullscreenError(true);
+    }
+  }
 
-    // Fallback listener: ensure keydown triggers even if useKey doesn't fire.
-    React.useEffect(() => {
-      const handler = (event: KeyboardEvent) => {
-        const k = event.key;
-        if (k === 'ArrowRight' || k === 'n' || k === 'N' || event.code === 'Space' || k === ' ') {
-          runNext();
-        }
-      };
-      window.addEventListener('keydown', handler);
-      return () => window.removeEventListener('keydown', handler);
-    }, [opIndex, ops]);
+  return (
+    <div ref={root} className="resolver-shell" style={{
+      '--problem-count': columnCount, '--team-count': data.teams.length, '--motion': `${420 / speed}ms`,
+      '--columns': `58px minmax(120px, 2fr) minmax(82px, .7fr)${columnCount ? ` repeat(${columnCount}, minmax(55px, 1fr))` : ''}`,
+    } as React.CSSProperties}>
+      <header className="resolver-top">
+        <div>
+          <p className="resolver-rule">{data.rule === 'strictioi' ? 'StrictIOI' : 'IOI'} 滚榜</p>
+          <h1>{data.name}</h1>
+        </div>
+        <div className="resolver-speech" aria-live="polite">
+          {active !== null && step.kind !== 'team' && <span className="resolver-subject">{data.teams[active].name}{problem !== null ? ` / ${data.problems[problem].label}` : ''}</span>}
+          <strong>{describe(step, data)}</strong>
+        </div>
+      </header>
 
-    return (
-      <>
-        {orderRef.current.map((teamIndex, visualIndex) => {
-          const team = teams[teamIndex];
-          const teamInfo = data.teams.find((item) => item.id === team.id);
-          if (!teamInfo) return null;
-
-          const stripeClass = visualIndex % 2 === 0 ? 'even' : 'odd';
-          const selClass = selectedTeam === team.id ? 'selected' : '';
-
-          return (
-            <div
-              key={team.id}
-              className={`rank-list-item ${stripeClass} ${selClass}`}
-              style={{
-                position: 'absolute',
-                left: 0,
-                right: 0,
-                top: `${visualIndex * 86}px`,
-              }}
-            >
-              <div className="rank">{team.rank === -1 ? '⭐' : team.rank}</div>
-              {props.showAvatar ? <img className="avatar" src={teamInfo.avatar} /> : null}
-              <div className="content">
-                <div className="name">
-                  {props.showSchool ? `${teamInfo.institution} - ` : ''}
-                  {teamInfo.name}
-                </div>
-                <div className="problems">
-                  {data.problems.map((problemInfo) => {
-                    const problem = team.problems.find((item) => item.id === problemInfo.id);
-                    if (!problem) return null;
-                    const isSelected = selectedTeam === team.id && selectedProblem === problem.id;
+      <div className="resolver-viewport" ref={viewport}>
+        <div className="resolver-board" role="table" aria-label="比赛排行榜" aria-rowcount={data.teams.length + 1}>
+          <div className="resolver-columns resolver-grid" role="row" aria-rowindex={1}>
+            <span role="columnheader">名次</span><span role="columnheader">队伍</span><span role="columnheader">总分</span>
+            {data.problems.map(({ label, weight }) => <span key={label} role="columnheader">{label}<small>{score(weight)}</small></span>)}
+          </div>
+          <div className="resolver-rows" role="rowgroup">
+            {ranking.order.map((team, index) => {
+              const info = data.teams[team];
+              const row = state.rows[team];
+              const selected = active === team;
+              const movement = selected && step.kind === 'move';
+              return (
+                <div key={info.id} ref={(element) => { if (element) rows.current.set(team, element); else rows.current.delete(team); }}
+                  role="row" aria-rowindex={index + 2}
+                  className={`resolver-row resolver-grid${selected ? ' is-active' : ''}${movement ? ' is-moving' : ''}`}
+                  style={{ '--row-index': index } as React.CSSProperties}>
+                  <span className="resolver-rank" role="cell" aria-label={info.unranked ? '打星队伍' : undefined}>{ranking.ranks[team] ?? '★'}</span>
+                  <div className="resolver-identity" role="cell">
+                    {info.avatar && <img src={info.avatar} alt="" loading="lazy" />}
+                    <span><strong>{info.name}</strong>{info.institution && <small>{info.institution}</small>}</span>
+                  </div>
+                  <span className="resolver-total" role="cell">{score(row.total)}{showPenalty && <small>{row.penalty ?? 0} 分钟罚时</small>}</span>
+                  {row.scores.map((value, index) => {
+                    const pending = row.pending[index];
+                    const focus = selected && problem === index;
+                    const judged = focus && step.kind === 'judge';
+                    const delta = judged ? step.after.total - step.before.total : 0;
                     return (
-                      <span
-                        key={problem.id}
-                        className={`${status(problem)} ${isSelected ? 'uncover' : ''} item`}
-                      >
-                        {scoreText(problem)}
+                      <span key={data.problems[index].label} role="cell" data-problem={index}
+                        className={`resolver-cell${pending ? ' has-pending' : ''}${focus ? ' is-target' : ''}${judged ? (delta > 0 ? ' gained' : ' no-gain') : ''}`}>
+                        <span>{value === null ? '—' : score(value)}</span>{pending > 0 && <small aria-label={`${pending} 次待揭晓`}>+{pending}</small>}
                       </span>
                     );
                   })}
                 </div>
-              </div>
-              <div className="score">{team.score}</div>
-            </div>
-          );
-        })}
-      </>
-    );
-  }
+              );
+            })}
+            {data.teams.length === 0 && <p className="resolver-empty">暂无参赛队伍</p>}
+          </div>
+        </div>
+      </div>
 
-  ReactDOM.createRoot(document.getElementById('rank-list')!).render(
-    <MainList
-      data={data}
-      showAvatar={options.showAvatar}
-      showSchool={options.showSchool}
-    />,
+      <footer className="resolver-controls" aria-label="滚榜控制">
+        {end > 0 && <>
+          <button type="button" onClick={reset} title="键盘 0" disabled={!cursor}>重开</button>
+          <button type="button" onClick={() => change(-1)} title="键盘 ←" disabled={!cursor}>← 上一步</button>
+          <button type="button" className="resolver-primary" onClick={() => change(1)} title="键盘 →、N、空格" disabled={cursor === end}>下一步 →</button>
+          <button type="button" onClick={() => setPlaying((value) => !value)} disabled={cursor === end}>{playing ? '暂停' : '连播'}</button>
+          <label>速度 <select value={speed} onChange={(event) => setSpeed(Number(event.target.value))}>
+            <option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option>
+          </select></label>
+          <span className="resolver-progress"><progress value={cursor} max={end} aria-label="滚榜进度" /><span>{cursor} / {end}</span></span>
+        </>}
+        <button type="button" onClick={toggleFullscreen} className="resolver-fullscreen">{fullscreen ? '退出全屏' : '全屏'}</button>
+        {fullscreenError && <span role="status">浏览器未能切换全屏</span>}
+      </footer>
+    </div>
   );
 }
 
-addPage(
-  new NamedPage(['resolver'], () => {
-    start(UiContext.payload, {
-      showAvatar: true,
-      showSchool: true,
-    });
-  }),
-);
+addPage(new NamedPage(['resolver'], () => {
+  const mount = document.getElementById('ioi-resolver');
+  const data = UiContext.payload as ResolverInput;
+  if (mount && data) {
+    document.title = `${data.name} · IOI Resolver`;
+    ReactDOM.createRoot(mount).render(<Resolver data={data} />);
+  }
+}));
