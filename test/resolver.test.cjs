@@ -2,8 +2,9 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { advancePlayback, buildTimeline, openPlayback, rankBoard } = require('../resolver.ts');
 
-function submit(problem, score, frozen = false, subtasks = undefined) {
-  return { problem, score, frozen, subtasks, unjudged: false, verdict: score === 100 ? 'AC' : 'WA' };
+let submissionNumber = 0;
+function submit(problem, score, frozen = false, subtasks = undefined, id = String(++submissionNumber).padStart(8, '0')) {
+  return { id, problem, score, frozen, subtasks, unjudged: false, verdict: score === 100 ? 'AC' : 'WA' };
 }
 
 function points(weights, strict = false) {
@@ -26,8 +27,8 @@ function team(id, submissions, evaluate = points([100]), unranked = false, offic
   return { info: { id, name: `Team ${id}`, unranked }, submissions, evaluate, official };
 }
 
-function replay(teams, problemCount, hasFreeze = true) {
-  const data = { teams: teams.map(({ info }) => info), ...buildTimeline(teams, problemCount, hasFreeze) };
+function replay(teams, weights, hasFreeze = true) {
+  const data = { teams: teams.map(({ info }) => info), ...buildTimeline(teams, weights, hasFreeze) };
   const snapshots = [openPlayback(data)];
   while (snapshots.length < data.steps.length) snapshots.push(advancePlayback(data, snapshots.at(-1), 1));
   return { data, snapshots };
@@ -40,7 +41,7 @@ test('bottom-up replay revisits the displaced row, consumes every submission and
     team(2, [submit(0, 80), submit(1, 30, true)], evaluate),
     team(3, [submit(0, 20), submit(0, 10, true), submit(0, 100, true), submit(1, 99, true)], evaluate),
   ];
-  const { data, snapshots } = replay(teams, 2);
+  const { data, snapshots } = replay(teams, [60, 55.5]);
   assert.equal(data.notice, undefined);
   assert.deepEqual(data.steps.slice(0, 4).map(({ kind }) => kind), ['frozen', 'bottom', 'team', 'problem']);
   assert.deepEqual(data.steps.filter(({ kind }) => kind === 'judge').map(({ team, problem }) => [team, problem]), [[2, 0], [2, 0], [1, 1], [2, 1]]);
@@ -64,7 +65,7 @@ test('StrictIOI keeps the best per subtask, weights fractional scores, and ties 
     team(3, [submit(0, 100, false, { a: 40, b: 60 })], strict),
     team(4, [submit(0, 80, false, { a: 40, b: 40 })], strict),
   ];
-  const { data, snapshots } = replay(teams, 1);
+  const { data, snapshots } = replay(teams, [55.5]);
   assert.equal(data.initial[0].total, 22.2);
   assert.equal(snapshots.at(-1).rows[0].total, 55.5);
   assert.deepEqual(snapshots.at(-1).ranking.ranks, [1, null, 1, 3]);
@@ -76,19 +77,35 @@ test('a team moving down on penalty can still reveal its remaining submissions',
     team(1, [submit(0, 50), submit(0, 40, true), submit(0, 80, true)], evaluate),
     team(2, [submit(0, 50)], (entries) => ({ ...evaluate(entries), penalty: 15 })),
   ];
-  const { data, snapshots } = replay(teams, 1);
+  const { data, snapshots } = replay(teams, [100]);
   assert.deepEqual(data.steps.filter(({ kind }) => kind === 'move').map(({ from, to }) => [from, to]), [[0, 1], [1, 0]]);
   assert.deepEqual(snapshots.at(-1).ranking.ranks, [1, 2]);
   assert.deepEqual(rankBoard(snapshots.at(-1).rows, data.teams).order, [0, 1]);
 });
 
 test('static and blocked boards have no playable outcome', () => {
-  assert.equal(replay([], 1, false).data.notice, 'no-freeze');
-  assert.equal(replay([team(1, [submit(0, 50)])], 1).data.notice, 'no-frozen-submissions');
-  const waiting = replay([team(1, [{ ...submit(0, 90, true), unjudged: true }])], 1).data;
+  assert.equal(replay([], [100], false).data.notice, 'no-freeze');
+  assert.equal(replay([team(1, [submit(0, 50)])], [100]).data.notice, 'no-frozen-submissions');
+  const waiting = replay([team(1, [{ ...submit(0, 90, true), unjudged: true }])], [100]).data;
   assert.equal(waiting.notice, 'unjudged');
   assert.deepEqual(waiting.steps, [{ kind: 'frozen' }]);
-  const mismatch = replay([team(1, [submit(0, 90, true)], undefined, false, { total: 50, scores: [50] })], 1).data;
+  const mismatch = replay([team(1, [submit(0, 90, true)], undefined, false, { total: 50, scores: [50] })], [100]).data;
   assert.equal(mismatch.notice, 'standings-mismatch');
   assert.deepEqual(mismatch.steps, [{ kind: 'frozen' }]);
+});
+
+test('first blood uses the time StrictIOI subtasks reach full marks, independent of playback and rank', () => {
+  const evaluate = points([55.5, 100], true);
+  const { data, snapshots } = replay([
+    team(1, [submit(0, 100, true, { a: 70, b: 30 }, '0050'), submit(1, 20, false, { a: 20 }, '0010')], evaluate),
+    team(2, [
+      submit(0, 70, false, { a: 70 }, '0020'),
+      submit(0, 30, true, { a: 0, b: 30 }, '0040'),
+      submit(1, 0, true, { a: 0 }, '0060'),
+    ], evaluate),
+  ], [55.5, 100]);
+  assert.deepEqual(data.firstBlood, [1, null]);
+  assert.deepEqual(data.initial[1].attempts, [1, 0]);
+  assert.deepEqual(snapshots.at(-1).rows[1].attempts, [2, 1]);
+  assert.deepEqual(snapshots.at(-1).rows[1].scores, [55.5, 0]);
 });

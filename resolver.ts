@@ -1,6 +1,7 @@
 import type { CellChange, ResolverInput, Standing, Step, TeamInfo, TeamRow } from './interface';
 
 interface Submission {
+  id: string;
   frozen: boolean;
   problem: number;
   unjudged: boolean;
@@ -33,30 +34,69 @@ export function rankBoard(rows: TeamRow[], teams: TeamInfo[]) {
 }
 
 function cell(row: TeamRow, problem: number): CellChange {
-  return { total: row.total, penalty: row.penalty, score: row.scores[problem], pending: row.pending[problem] };
+  return {
+    total: row.total, penalty: row.penalty, score: row.scores[problem],
+    pending: row.pending[problem], attempts: row.attempts[problem],
+  };
 }
 
 export function changeCell(row: TeamRow, problem: number, change: CellChange): TeamRow {
   const scores = row.scores.slice();
   const pending = row.pending.slice();
+  const attempts = row.attempts.slice();
   scores[problem] = change.score;
   pending[problem] = change.pending;
-  return { total: change.total, ...(change.penalty === undefined ? {} : { penalty: change.penalty }), scores, pending };
+  attempts[problem] = change.attempts;
+  return { total: change.total, ...(change.penalty === undefined ? {} : { penalty: change.penalty }), scores, pending, attempts };
+}
+
+export function isFullScore(score: number | null, weight: number): boolean {
+  return score !== null && weight > 0 && score >= weight * (1 - 4 * Number.EPSILON);
+}
+
+function findFirstBlood<Entry extends Submission>(teams: TimelineTeam<Entry>[], weights: number[]) {
+  return weights.map((weight, problem) => {
+    let firstSubmission: string | undefined;
+    let firstTeam: number | null = null;
+    teams.forEach((team, index) => {
+      if (!isFullScore(team.official.scores[problem], weight)) return;
+      const entries = team.submissions.filter((entry) => entry.problem === problem);
+      // A team's credited score never falls. Find the first submission whose prefix reaches full marks.
+      let low = 0;
+      let high = entries.length;
+      while (low < high) {
+        const mid = Math.floor((low + high) / 2);
+        const score = team.evaluate(entries.slice(0, mid + 1)).scores[problem];
+        if (isFullScore(score, weight)) high = mid;
+        else low = mid + 1;
+      }
+      const candidate = entries[low]?.id;
+      if (candidate !== undefined && (firstSubmission === undefined || candidate < firstSubmission)) {
+        firstSubmission = candidate;
+        firstTeam = index;
+      }
+    });
+    return firstTeam;
+  });
 }
 
 export function buildTimeline<Entry extends Submission>(
-  teams: TimelineTeam<Entry>[], problemCount: number, hasFreeze: boolean,
-): Pick<ResolverInput, 'initial' | 'steps' | 'notice'> {
+  teams: TimelineTeam<Entry>[], weights: number[], hasFreeze: boolean,
+): Pick<ResolverInput, 'initial' | 'steps' | 'notice' | 'firstBlood'> {
   const info = teams.map((team) => team.info);
-  const queue = teams.map(({ submissions }) => Array.from({ length: problemCount }, (_, problem) => ({
+  const queue = teams.map(({ submissions }) => weights.map((_, problem) => ({
     entries: submissions.filter((entry) => entry.frozen && entry.problem === problem),
     read: 0,
   })));
   const revealed = teams.map(({ submissions }) => submissions.filter((entry) => !entry.frozen));
-  const initial = teams.map((team, index) => ({
-    ...team.evaluate(revealed[index]), pending: queue[index].map(({ entries }) => entries.length),
-  }));
-  const staticBoard = (notice: ResolverInput['notice']) => ({ initial, steps: [{ kind: 'frozen' } as const], notice });
+  const initial = teams.map((team, index) => {
+    const attempts = weights.map(() => 0);
+    for (const entry of revealed[index]) attempts[entry.problem]++;
+    return { ...team.evaluate(revealed[index]), pending: queue[index].map(({ entries }) => entries.length), attempts };
+  });
+  const staticBoard = (notice: ResolverInput['notice'], firstBlood = weights.map((): number | null => null)) => (
+    { initial, steps: [{ kind: 'frozen' } as const], firstBlood, notice }
+  );
   if (teams.some(({ submissions }) => submissions.some((entry) => entry.unjudged))) return staticBoard('unjudged');
   const official = teams.map(({ official: standing }) => ({ ...standing, pending: [] }));
   const officialRanks = rankBoard(official, info).ranks;
@@ -87,6 +127,7 @@ export function buildTimeline<Entry extends Submission>(
       const scores = teams[team].evaluate(revealed[team]);
       const after = {
         total: scores.total, penalty: scores.penalty, score: scores.scores[problem], pending: before.pending - 1,
+        attempts: before.attempts + 1,
       };
       rows[team] = changeCell(previous, problem, after);
       const rankChanged = previous.total !== after.total || previous.penalty !== after.penalty;
@@ -108,10 +149,11 @@ export function buildTimeline<Entry extends Submission>(
     || entry.scores.some((score, problem) => score !== official[index].scores[problem]) || ranks[index] !== officialRanks[index])) {
     return staticBoard('standings-mismatch');
   }
-  if (!hasFreeze) return staticBoard('no-freeze');
-  if (steps.length === 2) return staticBoard('no-frozen-submissions');
+  const firstBlood = findFirstBlood(teams, weights);
+  if (!hasFreeze) return staticBoard('no-freeze', firstBlood);
+  if (steps.length === 2) return staticBoard('no-frozen-submissions', firstBlood);
   steps.push({ kind: 'finish' });
-  return { initial, steps };
+  return { initial, steps, firstBlood };
 }
 
 export interface Playback {

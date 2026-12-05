@@ -1,6 +1,6 @@
 import { addPage, NamedPage, React, ReactDOM } from '@hydrooj/ui-default';
 import type { Notice, ResolverInput, Step } from '../interface';
-import { advancePlayback, openPlayback } from '../resolver';
+import { advancePlayback, isFullScore, openPlayback } from '../resolver';
 
 const notices: Record<Notice, string> = {
   'no-freeze': '比赛未设置有效的封榜时间，当前显示比赛成绩。',
@@ -11,6 +11,13 @@ const notices: Record<Notice, string> = {
 
 const format = new Intl.NumberFormat('zh-CN', { maximumSignificantDigits: 15, useGrouping: false });
 const score = (n: number) => format.format(n);
+
+function resultColor(value: number | null, weight: number, pending: number, attempts: number, firstBlood: boolean) {
+  if (pending > 0) return 'pending';
+  if (attempts === 0) return 'untouched';
+  if (isFullScore(value, weight)) return firstBlood ? 'first-blood' : 'full';
+  return (value ?? 0) > 0 ? 'partial' : 'zero';
+}
 
 function describe(step: Step, data: ResolverInput) {
   if (step.kind === 'frozen') return data.notice ? notices[data.notice] : '封榜时的排行榜';
@@ -121,7 +128,7 @@ function Resolver({ data }: { data: ResolverInput }) {
   return (
     <div ref={root} className="resolver-shell" style={{
       '--problem-count': columnCount, '--team-count': data.teams.length, '--motion': `${420 / speed}ms`,
-      '--columns': `58px minmax(120px, 2fr) minmax(82px, .7fr)${columnCount ? ` repeat(${columnCount}, minmax(55px, 1fr))` : ''}`,
+      '--penalty-column': showPenalty ? 'var(--penalty-width)' : '0px',
     } as React.CSSProperties}>
       <header className="resolver-top">
         <div>
@@ -137,8 +144,9 @@ function Resolver({ data }: { data: ResolverInput }) {
       <div className="resolver-viewport" ref={viewport}>
         <div className="resolver-board" role="table" aria-label="比赛排行榜" aria-rowcount={data.teams.length + 1}>
           <div className="resolver-columns resolver-grid" role="row" aria-rowindex={1}>
-            <span role="columnheader">名次</span><span role="columnheader">队伍</span><span role="columnheader">总分</span>
-            {data.problems.map(({ label, weight }) => <span key={label} role="columnheader">{label}<small>{score(weight)}</small></span>)}
+            <span role="columnheader">名次</span><span aria-hidden="true" />
+            <span role="columnheader">队伍 / 题目</span><span role="columnheader">总分</span>
+            {showPenalty && <span role="columnheader">罚时</span>}
           </div>
           <div className="resolver-rows" role="rowgroup">
             {ranking.order.map((team, index) => {
@@ -152,23 +160,37 @@ function Resolver({ data }: { data: ResolverInput }) {
                   className={`resolver-row resolver-grid${selected ? ' is-active' : ''}${movement ? ' is-moving' : ''}`}
                   style={{ '--row-index': index } as React.CSSProperties}>
                   <span className="resolver-rank" role="cell" aria-label={info.unranked ? '打星队伍' : undefined}>{ranking.ranks[team] ?? '★'}</span>
-                  <div className="resolver-identity" role="cell">
+                  <div className="resolver-avatar" aria-hidden="true">
                     {info.avatar && <img src={info.avatar} alt="" loading="lazy" />}
-                    <span><strong>{info.name}</strong>{info.institution && <small>{info.institution}</small>}</span>
                   </div>
-                  <span className="resolver-total" role="cell">{score(row.total)}{showPenalty && <small>{row.penalty ?? 0} 分钟罚时</small>}</span>
-                  {row.scores.map((value, index) => {
-                    const pending = row.pending[index];
-                    const focus = selected && problem === index;
-                    const judged = focus && step.kind === 'judge';
-                    const delta = judged ? step.after.total - step.before.total : 0;
-                    return (
-                      <span key={data.problems[index].label} role="cell" data-problem={index}
-                        className={`resolver-cell${pending ? ' has-pending' : ''}${focus ? ' is-target' : ''}${judged ? (delta > 0 ? ' gained' : ' no-gain') : ''}`}>
-                        <span>{value === null ? '—' : score(value)}</span>{pending > 0 && <small aria-label={`${pending} 次待揭晓`}>+{pending}</small>}
-                      </span>
-                    );
-                  })}
+                  <div className="resolver-team" role="cell">
+                    <div className="resolver-identity">
+                      <strong>{info.name}</strong>{info.institution && <small>{info.institution}</small>}
+                    </div>
+                    <div className="resolver-problems" aria-label="各题成绩">
+                      {row.scores.map((value, index) => {
+                        const { label, weight } = data.problems[index];
+                        const pending = row.pending[index];
+                        const attempts = row.attempts[index];
+                        const focus = selected && problem === index;
+                        const kind = resultColor(value, weight, pending, attempts, data.firstBlood[index] === team);
+                        const points = value ?? 0;
+                        const green = Math.round(38 + 216 * Math.min(1, points / (weight || 100)));
+                        const detail = kind === 'first-blood' ? ' · 全场首个满分' : pending ? ` · ${pending} 次待揭晓` : '';
+                        const description = kind === 'untouched' ? `${label}：未提交` : `${label}：${score(points)} / ${score(weight)}${detail}`;
+                        return (
+                          <span key={label} data-problem={index} className={`resolver-cell is-${kind}${pending ? ' has-pending' : ''}${focus ? ' is-target' : ''}${focus && step.kind === 'problem' ? ' is-selecting' : ''}`}
+                            style={kind === 'partial' ? { '--green': green } as React.CSSProperties : undefined} title={description} aria-label={description}>
+                            <span className="resolver-problem-label">{label}</span>
+                            {kind !== 'untouched' && <span className="resolver-points">{attempts > 0 ? score(points) : '—'}</span>}
+                            {pending > 0 && <small className="resolver-pending-count">+{pending}</small>}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <span className="resolver-total" role="cell">{score(row.total)}</span>
+                  {showPenalty && <span className="resolver-penalty" role="cell" aria-label={`${row.penalty ?? 0} 分钟罚时`}>{row.penalty ?? 0}<small>分钟</small></span>}
                 </div>
               );
             })}

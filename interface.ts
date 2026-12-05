@@ -19,6 +19,7 @@ export interface Standing {
 
 export interface TeamRow extends Standing {
   pending: number[];
+  attempts: number[];
 }
 
 export interface CellChange {
@@ -26,6 +27,7 @@ export interface CellChange {
   penalty?: number;
   score: number | null;
   pending: number;
+  attempts: number;
 }
 
 export type Step =
@@ -43,6 +45,7 @@ export interface ResolverInput {
   problems: ProblemInfo[];
   teams: TeamInfo[];
   initial: TeamRow[];
+  firstBlood: (number | null)[];
   steps: Step[];
   notice?: Notice;
 }

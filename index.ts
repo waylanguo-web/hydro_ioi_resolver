@@ -62,7 +62,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>) {
           const start = tdoc.duration ? Math.max(begin, team.startAt?.getTime() ?? begin) : begin;
           const durationEnd = tdoc.duration ? start + Math.floor(tdoc.duration * 3_600_000) : end;
           const stop = Math.min(end, team.endAt?.getTime() ?? durationEnd, durationEnd);
-          const journal = [...(team.journal ?? [])].sort((a, b) => a.rid.getTimestamp().getTime() - b.rid.getTimestamp().getTime());
+          const journal = [...(team.journal ?? [])].sort((a, b) => a.rid.toHexString().localeCompare(b.rid.toHexString()));
           const evaluate = (entries: ContestJournalEntry[]) => {
             // Native StrictIOI stat mutates journal entries. Each replay must start from the original values.
             const copy = entries.map((entry) => ({ ...entry }));
@@ -75,9 +75,10 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>) {
             const time = entry.rid.getTimestamp().getTime();
             const problem = indices.get(entry.pid);
             if (problem === undefined || time < start || time > stop) return [];
-            const status = recordStatuses.get(entry.rid.toHexString()) ?? entry.status;
+            const id = entry.rid.toHexString();
+            const status = recordStatuses.get(id) ?? entry.status;
             return [{
-              entry, problem, frozen: hasFreeze && time > lock, unjudged: isUnjudged(status),
+              id, entry, problem, frozen: hasFreeze && time > lock, unjudged: isUnjudged(status),
               verdict: STATUS_SHORT_TEXTS[status] ?? '已评测',
             }];
           });
@@ -100,7 +101,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>) {
             return { label, weight };
           }),
           teams: inputs.map(({ info }) => info),
-          ...buildTimeline(inputs, weights.length, hasFreeze),
+          ...buildTimeline(inputs, weights, hasFreeze),
         };
         this.response.addHeader('Cache-Control', 'private, no-store');
         this.response.body = { payload };
