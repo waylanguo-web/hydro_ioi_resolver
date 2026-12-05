@@ -117,7 +117,7 @@ test('a click runs through unchanged submissions, then stops after a score chang
   ], [100]);
   const verdicts = data.steps.filter((step) => step.kind === 'judge');
   assert.deepEqual(verdicts.map(({ changesResult }) => changesResult), [false, true, false]);
-  assert.deepEqual(playbackStops(data.steps).map((cursor) => data.steps[cursor].kind), ['frozen', 'bottom', 'move', 'finish']);
+  assert.deepEqual(playbackStops(data.steps).map((cursor) => data.steps[cursor].kind), ['frozen', 'bottom', 'problem', 'move', 'finish']);
 });
 
 test('a ranking tie stops a click even when scores and physical row order stay the same', () => {
@@ -131,5 +131,16 @@ test('a ranking tie stops a click even when scores and physical row order stay t
   const judge = data.steps.find((step) => step.kind === 'judge');
   assert.equal(judge.before.total, judge.after.total);
   assert.equal(judge.changesResult, true);
-  assert.deepEqual(playbackStops(data.steps).map((cursor) => data.steps[cursor].kind), ['frozen', 'bottom', 'judge', 'finish']);
+  assert.deepEqual(playbackStops(data.steps).map((cursor) => data.steps[cursor].kind), ['frozen', 'bottom', 'problem', 'judge', 'finish']);
+});
+
+test('each new cell gets a cue before judging, even after an unchanged result', () => {
+  const evaluate = points([100, 100]);
+  const { data } = replay([
+    team(1, [submit(0, 30), submit(0, 0, true)], evaluate),
+    team(2, [submit(0, 0, true), submit(1, 0, true)], evaluate),
+  ], [100, 100]);
+  const stopped = playbackStops(data.steps).map((cursor) => data.steps[cursor]);
+  assert.deepEqual(stopped.map((step) => step.kind), ['frozen', 'bottom', 'problem', 'problem', 'problem', 'finish']);
+  assert.deepEqual(stopped.filter((step) => step.kind === 'problem').map(({ team, problem }) => [team, problem]), [[1, 0], [1, 1], [0, 0]]);
 });

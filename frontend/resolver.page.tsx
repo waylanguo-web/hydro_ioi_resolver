@@ -55,6 +55,7 @@ function Resolver({ data }: { data: ResolverInput }) {
   const end = data.steps.length - 1;
   const step = data.steps[cursor];
   const stops = React.useMemo(() => playbackStops(data.steps), [data]);
+  const atNewCell = step.kind === 'problem' && stops.includes(cursor);
   const running = destination !== null || judging !== null;
   const active = 'team' in step ? step.team : null;
   const problem = 'problem' in step ? step.problem : null;
@@ -109,12 +110,15 @@ function Resolver({ data }: { data: ResolverInput }) {
     const delay = step.kind === 'judge' ? (step.changesResult ? 320 : 235)
       : step.kind === 'team' || step.kind === 'problem' ? 220 : 85;
     const timer = window.setTimeout(() => {
-      if (cursor >= destination) setDestination(null);
+      if (cursor >= destination) {
+        if (atNewCell) setPlaying(false);
+        setDestination(null);
+      }
       else if (next.kind === 'judge') setJudging({ step: next, duration: 680 / speed });
       else seek(cursor + 1);
     }, delay / speed);
     return () => window.clearTimeout(timer);
-  }, [busy, cursor, data, destination, judging, seek, speed, step]);
+  }, [atNewCell, busy, cursor, data, destination, judging, seek, speed, step]);
 
   React.useEffect(() => {
     if (!judging) return;
@@ -249,7 +253,7 @@ function Resolver({ data }: { data: ResolverInput }) {
                           : kind === 'untouched' ? `${label}：未提交` : `${label}：${shown} / ${score(weight)}${detail}`;
                         const partialColor = `rgb(${Math.round(176 - 176 * ratio)} ${Math.round(235 - 137 * ratio)} ${Math.round(178 - 151 * ratio)})`;
                         return (
-                          <span key={label} data-problem={index} className={`resolver-cell is-${kind}${pending ? ' has-pending' : ''}${focus ? ' is-target' : ''}${focus && step.kind === 'problem' ? ' is-selecting' : ''}`}
+                          <span key={label} data-problem={index} className={`resolver-cell is-${kind}${pending ? ' has-pending' : ''}${focus ? ' is-target' : ''}${focus && step.kind === 'problem' && !atNewCell ? ' is-selecting' : ''}`}
                             style={kind === 'partial' ? { backgroundColor: partialColor } : undefined}
                             title={description} aria-label={description}>
                             {(evaluating || justJudged) && <span key={`judge-${evaluating ? cursor + 1 : cursor}`} className={`resolver-judge-fill ${evaluating ? 'is-sweeping' : 'is-fading'}`} aria-hidden="true" />}

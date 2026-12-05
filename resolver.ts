@@ -166,8 +166,14 @@ export interface Playback {
 }
 
 export function playbackStops(steps: Step[]): number[] {
+  let selected: Extract<Step, { kind: 'problem' }> | undefined;
   return steps.flatMap((step, index) => {
     if (step.kind === 'frozen' || step.kind === 'bottom' || step.kind === 'finish') return [index];
+    if (step.kind === 'problem') {
+      const newCell = selected?.team !== step.team || selected.problem !== step.problem;
+      selected = step;
+      return newCell ? [index] : [];
+    }
     if (step.kind === 'judge' && step.changesResult) return [steps[index + 1]?.kind === 'move' ? index + 1 : index];
     return [];
   });
