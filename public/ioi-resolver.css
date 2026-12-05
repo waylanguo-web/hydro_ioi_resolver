@@ -13,7 +13,8 @@
   --pending: #4272f5;
   --zero: #f00000;
   --empty: #282828;
-  --full: #00ff00;
+  --full: #005219;
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100dvh;
@@ -138,7 +139,7 @@
 .resolver-cell.is-zero { background: linear-gradient(170deg, var(--zero), #820000); }
 .resolver-cell.is-full { background: var(--full); }
 .resolver-cell.is-first-blood {
-  background: #006400;
+  background: var(--full);
   box-shadow: inset 0 0 0 2px #45ff50, 0 0 7px #00e60080;
 }
 .resolver-cell.is-first-blood::before {
@@ -176,7 +177,8 @@
 @keyframes resolver-score-reveal { from { opacity: 0; transform: translateY(.22em); } to { opacity: 1; transform: translateY(0); } }
 @keyframes resolver-select { to { outline-color: #ffdf3670; } }
 
-.resolver-controls { justify-content: flex-start; border-top: 1px solid #414141; color: var(--muted); font-size: 13px; }
+.resolver-controls { position: relative; justify-content: flex-start; padding-inline-end: 37px; border-top: 1px solid #414141; color: var(--muted); font-size: 13px; }
+.resolver-controls[hidden] { display: none; }
 .resolver-controls button, .resolver-controls select {
   min-height: 30px;
   padding: 3px 9px;
@@ -193,6 +195,43 @@
 .resolver-progress { display: inline-flex; align-items: center; gap: 8px; }
 .resolver-progress progress { width: clamp(52px, 12vw, 180px); accent-color: #aabdfa; }
 .resolver-fullscreen { margin-inline-start: auto; }
+.resolver-controls-edge { position: absolute; z-index: 6; inset: auto 0 0; height: 15px; }
+.resolver-controls-toggle {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid #666;
+  border-radius: 4px;
+  color: var(--ink);
+  background: #242424;
+  cursor: pointer;
+}
+.resolver-controls .resolver-controls-toggle { min-height: 28px; padding: 0; }
+.resolver-controls-toggle::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-top: 2px solid currentColor;
+  border-left: 2px solid currentColor;
+  transform: translateY(2px) rotate(45deg);
+}
+.resolver-controls-toggle.is-collapse { inset: 4px 0 auto auto; }
+.resolver-controls-toggle.is-collapse::before { transform: translateY(-2px) rotate(225deg); }
+.resolver-controls-toggle.is-expand {
+  inset: auto var(--gutter) 3px auto;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease-out;
+}
+.resolver-controls-edge:hover .is-expand, .resolver-controls-edge:focus-within .is-expand { opacity: 1; pointer-events: auto; }
+.resolver-controls-toggle:focus-visible { outline: 2px solid #aabdfa; outline-offset: 2px; }
+
+@media (hover: none) {
+  .resolver-controls-toggle.is-expand { opacity: 1; pointer-events: auto; }
+}
 
 @media (max-width: 620px) {
   .resolver-top, .resolver-controls { gap: 5px 8px; padding-block: 6px; }

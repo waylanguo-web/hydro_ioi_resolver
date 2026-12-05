@@ -37,6 +37,7 @@ function describe(step: Step, data: ResolverInput) {
 function Resolver({ data }: { data: ResolverInput }) {
   const [state, setState] = React.useState(() => openPlayback(data));
   const [playing, setPlaying] = React.useState(false);
+  const [controlsCollapsed, setControlsCollapsed] = React.useState(false);
   const [destination, setDestination] = React.useState<number | null>(null);
   const [judging, setJudging] = React.useState<{ step: Judgement; duration: number } | null>(null);
   const [revealedCursor, setRevealedCursor] = React.useState<number | null>(null);
@@ -78,8 +79,7 @@ function Resolver({ data }: { data: ResolverInput }) {
   }, [cursor, stops]);
 
   const change = React.useCallback((direction: 1 | -1) => {
-    if (running || inMotion.current) return;
-    setPlaying(false);
+    if (playing || running || inMotion.current) return;
     if (direction === 1) beginBatch();
     else {
       const prior = stops[stops.findIndex((value) => value >= cursor) - 1];
@@ -88,7 +88,7 @@ function Resolver({ data }: { data: ResolverInput }) {
         seek(prior);
       }
     }
-  }, [beginBatch, cursor, running, seek, stops]);
+  }, [beginBatch, cursor, playing, running, seek, stops]);
 
   const reset = React.useCallback(() => {
     setPlaying(false);
@@ -111,14 +111,13 @@ function Resolver({ data }: { data: ResolverInput }) {
       : step.kind === 'team' || step.kind === 'problem' ? 220 : 85;
     const timer = window.setTimeout(() => {
       if (cursor >= destination) {
-        if (atNewCell) setPlaying(false);
         setDestination(null);
       }
       else if (next.kind === 'judge') setJudging({ step: next, duration: 680 / speed });
       else seek(cursor + 1);
     }, delay / speed);
     return () => window.clearTimeout(timer);
-  }, [atNewCell, busy, cursor, data, destination, judging, seek, speed, step]);
+  }, [busy, cursor, data, destination, judging, seek, speed, step]);
 
   React.useEffect(() => {
     if (!judging) return;
@@ -187,7 +186,12 @@ function Resolver({ data }: { data: ResolverInput }) {
   }
 
   return (
-    <div ref={root} className="resolver-shell" style={{
+    <div ref={root} className="resolver-shell" onClick={(event) => {
+      if (event.button !== 0 || !event.detail || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+        || window.getSelection()?.isCollapsed === false || !(event.target instanceof Element)
+        || event.target.closest('a, button, input, select, textarea, .resolver-controls, .resolver-controls-edge')) return;
+      change(1);
+    }} style={{
       '--problem-count': columnCount, '--team-count': data.teams.length,
       '--penalty-column': showPenalty ? 'var(--penalty-width)' : '0px',
       '--judge-duration': judging ? `${judging.duration}ms` : undefined,
@@ -280,11 +284,11 @@ function Resolver({ data }: { data: ResolverInput }) {
         </div>
       </div>
 
-      <footer className="resolver-controls" aria-label="滚榜控制">
+      <footer id="resolver-controls" className="resolver-controls" aria-label="滚榜控制" hidden={controlsCollapsed}>
         {end > 0 && <>
           <button type="button" onClick={reset} title="键盘 0" disabled={!cursor}>重开</button>
-          <button type="button" onClick={() => change(-1)} title="键盘 ←" disabled={!cursor || busy || running}>← 上一步</button>
-          <button type="button" className="resolver-primary" onClick={() => change(1)} title="键盘 →、N、空格" disabled={cursor === end || busy || running}>下一步 →</button>
+          <button type="button" onClick={() => change(-1)} title="键盘 ←" disabled={!cursor || busy || running || playing}>← 上一步</button>
+          <button type="button" className="resolver-primary" onClick={() => change(1)} title="键盘 →、N、空格，或左击榜面" disabled={cursor === end || busy || running || playing}>下一步 →</button>
           <button type="button" onClick={togglePlay} disabled={cursor === end}>{playing || running ? '暂停' : '连播'}</button>
           <label>速度 <select value={speed} onChange={(event) => { speedRef.current = Number(event.target.value); setSpeed(speedRef.current); }}>
             <option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option>
@@ -292,8 +296,12 @@ function Resolver({ data }: { data: ResolverInput }) {
           <span className="resolver-progress"><progress value={cursor} max={end} aria-label="滚榜进度" /><span>{cursor} / {end}</span></span>
         </>}
         <button type="button" onClick={toggleFullscreen} className="resolver-fullscreen">{fullscreen ? '退出全屏' : '全屏'}</button>
+        <button type="button" className="resolver-controls-toggle is-collapse" aria-label="收起控制栏" aria-controls="resolver-controls" aria-expanded="true" title="收起控制栏" onClick={() => setControlsCollapsed(true)} />
         {fullscreenError && <span role="status">浏览器未能切换全屏</span>}
       </footer>
+      {controlsCollapsed && <div className="resolver-controls-edge">
+        <button type="button" className="resolver-controls-toggle is-expand" aria-label="展开控制栏" aria-controls="resolver-controls" aria-expanded="false" title="展开控制栏" onClick={() => setControlsCollapsed(false)} />
+      </div>}
     </div>
   );
 }
