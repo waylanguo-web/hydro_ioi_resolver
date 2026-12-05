@@ -175,15 +175,24 @@ function Resolver({ data }: { data: ResolverInput }) {
                         const focus = selected && problem === index;
                         const kind = resultColor(value, weight, pending, attempts, data.firstBlood[index] === team);
                         const points = value ?? 0;
-                        const green = Math.round(38 + 216 * Math.min(1, points / (weight || 100)));
-                        const detail = kind === 'first-blood' ? ' · 全场首个满分' : pending ? ` · ${pending} 次待揭晓` : '';
-                        const description = kind === 'untouched' ? `${label}：未提交` : `${label}：${score(points)} / ${score(weight)}${detail}`;
+                        const ratio = Math.min(1, points / (weight || 100));
+                        const frozenRow = data.initial[team];
+                        const frozenPoints = frozenRow.attempts[index] > 0 ? score(frozenRow.scores[index] ?? 0) : '—';
+                        const shown = pending ? frozenPoints : score(points);
+                        const detail = kind === 'first-blood' ? ' · 全场首个满分' : '';
+                        const description = pending
+                          ? `${label}：封榜前 ${frozenPoints} / ${score(weight)} · ${pending} 次待揭晓`
+                          : kind === 'untouched' ? `${label}：未提交` : `${label}：${shown} / ${score(weight)}${detail}`;
+                        const partialColor = `rgb(${Math.round(176 - 176 * ratio)} ${Math.round(235 - 137 * ratio)} ${Math.round(178 - 151 * ratio)})`;
                         return (
                           <span key={label} data-problem={index} className={`resolver-cell is-${kind}${pending ? ' has-pending' : ''}${focus ? ' is-target' : ''}${focus && step.kind === 'problem' ? ' is-selecting' : ''}`}
-                            style={kind === 'partial' ? { '--green': green } as React.CSSProperties : undefined} title={description} aria-label={description}>
-                            <span className="resolver-problem-label">{label}</span>
-                            {kind !== 'untouched' && <span className="resolver-points">{attempts > 0 ? score(points) : '—'}</span>}
-                            {pending > 0 && <small className="resolver-pending-count">+{pending}</small>}
+                            style={kind === 'partial' ? { backgroundColor: partialColor, color: ratio > 0.73 ? '#fff' : '#061807' } : undefined}
+                            title={description} aria-label={description}>
+                            {kind === 'untouched' ? <span className="resolver-problem-label">{label}</span> : (
+                              <span className="resolver-points">
+                                {shown}{pending > 0 && <sup className="resolver-pending-count">(+{pending})</sup>}
+                              </span>
+                            )}
                           </span>
                         );
                       })}
