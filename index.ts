@@ -42,7 +42,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>) {
         const end = tdoc.endAt.getTime();
         const lock = tdoc.lockAt?.getTime() ?? end;
         const hasFreeze = lock < end;
-        const usePenalty = ContestModel.hasIoiPenalty(tdoc);
+        const usePenalty = ContestModel.hasIoiPenalty?.(tdoc) ?? false;
         const indices = new Map(tdoc.pids.map((pid, index) => [pid, index]));
         const weights = tdoc.pids.map((pid) => tdoc.score?.[pid] || 100);
         const rule = ContestModel.RULES[tdoc.rule];
